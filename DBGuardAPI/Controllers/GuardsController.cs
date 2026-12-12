@@ -296,6 +296,7 @@ namespace DBGuardAPI.Controllers
                     NotifyOnError = guard.NotifyOnError,
                     NotifyOnTrigger = guard.NotifyOnTrigger,
                     CronSchedule = guard.CronSchedule.Expression,
+                    IsActive = guard.IsActive,
                     DatabaseConnection = new SimpleDatabaseConnectionDTO
                     {
                         Id = guard.DatabaseConnection!.Id,

@@ -11,6 +11,7 @@ using DBGuardAPI.Helpers;
 using Google.Protobuf;
 using Hangfire;
 using Hangfire.Server;
+using Microsoft.AspNetCore.Routing.Constraints;
 using Microsoft.EntityFrameworkCore;
 using Mysqlx.Session;
 
@@ -50,74 +51,89 @@ namespace DBGuardAPI.Services
         /// <returns></returns>
         public async Task ProcessGuardAsync(int guardId)
         {
-            var guard = await _dbContext.Guards.FindAsync(guardId);
+            var guard = await _dbContext.Guards
+                .AsNoTracking()
+                .FirstOrDefaultAsync(g => g.Id == guardId);
+
             if(guard is null || !guard.IsActive)
             {
-                _logger.LogWarning("Could not find guard {GuardId} while evaluating state", guardId);
+                if(guard is null)
+                {
+                    _logger.LogWarning("Could not find guard {GuardId} while evaluating state", guardId);
+                }
                 _reccuringJobs.RemoveIfExists(GuardScheduler.JobId(guardId));
                 return;
             }
-            var guardDbConnection = await _dbContext.DatabaseConnections.FindAsync(guard.DatabaseConnectionId);
+            var guardDbConnection = await _dbContext.DatabaseConnections
+                .AsNoTracking()
+                .FirstOrDefaultAsync(db => db.Id == guard.DatabaseConnectionId);
             if(guardDbConnection is null)
             {
                 _logger.LogWarning("Could not find database connection {DatabaseConnectionId} when evaluating guard {GuardId}", guard.DatabaseConnectionId, guardId);
                 return;
             }
-            using var tx = await _dbContext.Database.BeginTransactionAsync();
             var guardChange = await EvaluateGuardStateAsync(guard, guardDbConnection);
-            guard.LastRun = DateTime.UtcNow;
-            if(guardChange is not null) // If no change just save last run and return
+            var now = DateTime.UtcNow;
+            if(guardChange is null)
             {
-                guard.GuardState = guardChange.NewState;
-                GuardChangeTransaction changeTransaction = new() // Create change transaction for guard state change
-                {
-                    GuardId = guard.Id,
-                    GuardState = guardChange.NewState,
-                    PreviousGuardState = guardChange.PreviousState,
-                    TriggerQuery = guard.TriggerQuery,
-                    TriggerOperator = guard.TriggerOperator,
-                    TriggerValue = guard.TriggerValue,
-                    TriggeredValue = guardChange.ActualCount,
-                    Message = guardChange.Message,
-                    DatabaseConnectionId = guardDbConnection.Id,
-                    DatabaseConnectionEndPoint = guardDbConnection.EndPoint,
-                    DatabaseName = guardDbConnection.DatabaseName,
-                    DatabaseConnectionEngine = guardDbConnection.DatabaseEngine,
-                    DatabaseConnectionUsername = guardDbConnection.Username!
-                };
-                switch(changeTransaction.GuardState)
-                {
-                    case GuardState.Triggered:
-                        guard.TotalTriggers++;
-                        break;
-                    case GuardState.Error:
-                        guard.TotalErrors++;
-                        break;
-                }
-                await _dbContext.GuardChangeTransactions.AddAsync(changeTransaction);
-                await _dbContext.SaveChangesAsync();
-                await tx.CommitAsync();
-                // If change type send notification is enabled send notification
-                bool sendNotification = changeTransaction.GuardState switch
-                {
-                    GuardState.Triggered => guard.NotifyOnTrigger,
-                    GuardState.Clear => guard.NotifyOnClear,
-                    GuardState.Error => guard.NotifyOnError,
-                    _ => false
-                };
-                if (sendNotification)
-                {
-                    List<GuardNotification> notifications = await _dbContext.GuardNotifications.Where(n => n.GuardId == guardId).ToListAsync();
-                    foreach(var notification in notifications)
-                    {
-                        _jobs.Enqueue<NotificationService>(n => n.ProcessNotification(notification.Id, guard.Id, changeTransaction.Id));
-                    }
-                }
+                await _dbContext.Guards.Where(g => g.Id == guardId)
+                    .ExecuteUpdateAsync(S => S.SetProperty(g => g.LastRun, now));
+                return;
             }
-            else
+
+            int triggeredInc = guardChange.NewState == GuardState.Triggered ? 1 : 0;
+            int errorInc = guardChange.NewState == GuardState.Error ? 1 : 0;
+            
+            using var tx = await _dbContext.Database.BeginTransactionAsync();
+            // Change the state only if its still what we evaluated against
+            int updated = await _dbContext.Guards
+                .Where(g => g.Id == guardId && g.GuardState == guardChange.PreviousState)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(g => g.GuardState, guardChange.NewState)
+                    .SetProperty(g => g.LastRun, now)
+                    .SetProperty(g => g.TotalTriggers, g => g.TotalTriggers + triggeredInc)
+                    .SetProperty(g => g.TotalErrors, g => g.TotalTriggers + errorInc));
+            if(updated == 0)
             {
-                await _dbContext.SaveChangesAsync();
-                await tx.CommitAsync();
+                await tx.RollbackAsync();
+                _logger.LogInformation("Guard {GuardId} state changed by a concurrent run; skipping", guardId);
+                return;
+            }
+            GuardChangeTransaction changeTransaction = new() // Create change transaction for guard state change
+            {
+                GuardId = guard.Id,
+                GuardState = guardChange.NewState,
+                PreviousGuardState = guardChange.PreviousState,
+                TriggerQuery = guard.TriggerQuery,
+                TriggerOperator = guard.TriggerOperator,
+                TriggerValue = guard.TriggerValue,
+                TriggeredValue = guardChange.ActualCount,
+                Message = guardChange.Message,
+                DatabaseConnectionId = guardDbConnection.Id,
+                DatabaseConnectionEndPoint = guardDbConnection.EndPoint,
+                DatabaseName = guardDbConnection.DatabaseName,
+                DatabaseConnectionEngine = guardDbConnection.DatabaseEngine,
+                DatabaseConnectionUsername = guardDbConnection.Username!
+            };
+            _dbContext.GuardChangeTransactions.Add(changeTransaction);
+            await _dbContext.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            // If change type send notification is enabled send notification
+            bool sendNotification = changeTransaction.GuardState switch
+            {
+                GuardState.Triggered => guard.NotifyOnTrigger,
+                GuardState.Clear => guard.NotifyOnClear,
+                GuardState.Error => guard.NotifyOnError,
+                _ => false
+            };
+            if (sendNotification)
+            {
+                var notificationIds = await _dbContext.GuardNotifications.Where(n => n.GuardId == guardId).Select(n => n.Id).ToListAsync();
+                foreach(var id in notificationIds)
+                {
+                    _jobs.Enqueue<NotificationService>(n => n.ProcessNotification(id, guard.Id, changeTransaction.Id));
+                }
             }
         }
 
@@ -208,7 +224,7 @@ namespace DBGuardAPI.Services
             }
             catch (DbException ex)
             {
-                _logger.LogError(ex, "Failed to connect to {Endpoint}", guard.DatabaseConnection!.EndPoint);
+                _logger.LogError(ex, "Failed to connect to {Endpoint}", guardDbConnection.EndPoint);
                 // Update guard state to error
                 if (guard.GuardState != GuardState.Error)
                 {
@@ -225,7 +241,7 @@ namespace DBGuardAPI.Services
             }
             catch (OperationCanceledException ex)
             {
-                _logger.LogError(ex, "Connection to {Endpoint} timed out", guard.DatabaseConnection!.EndPoint);
+                _logger.LogError(ex, "Connection to {Endpoint} timed out", guardDbConnection.EndPoint);
                 // Update guard state to error
                 if (guard.GuardState != GuardState.Error)
                 {

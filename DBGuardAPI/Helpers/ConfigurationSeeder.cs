@@ -8,6 +8,7 @@ namespace DBGuardAPI.Helpers
         // Default app data path key 
         private static readonly string AppDataPathKey = "AppDataPath";
         // Default app data path
+
         private static readonly string DefaultAppDataPath = "/app/data";
         // Db keys
         private static readonly string DBHostKey = "DATABASE_HOST";
@@ -77,6 +78,9 @@ namespace DBGuardAPI.Helpers
         private static void SeedDatabaseConnection(WebApplicationBuilder builder, Serilog.ILogger logger)
         {
             string? existing = builder.Configuration.GetConnectionString(("DefaultConnection"));
+            string? envName = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+            bool isDevelopment = string.Equals(envName, Environments.Development, StringComparison.OrdinalIgnoreCase);
+
             if (!string.IsNullOrWhiteSpace(existing))
             {
                 logger.Information("Connection string obtained from appsettings");
@@ -84,16 +88,23 @@ namespace DBGuardAPI.Helpers
             }
             // Get overwritten database config keys or use defaults
             string host;
-            string? envHost = Environment.GetEnvironmentVariable(DBHostKey);
-            if (!string.IsNullOrWhiteSpace(envHost))
+            if (isDevelopment)
             {
-                host = envHost;
-                logger.Information("Database host obtained from environment variable");
+                host = "localhost";
             }
             else
             {
-                host = DefaultDBHost;
-                logger.Information("Database host obtained from app default");
+                string? envHost = Environment.GetEnvironmentVariable(DBHostKey);
+                if (!string.IsNullOrWhiteSpace(envHost))
+                {
+                    host = envHost;
+                    logger.Information("Database host obtained from environment variable");
+                }
+                else
+                {
+                    host = DefaultDBHost;
+                    logger.Information("Database host obtained from app default");
+                }
             }
             string port;
             string? envPort = Environment.GetEnvironmentVariable(DBHPortKey);

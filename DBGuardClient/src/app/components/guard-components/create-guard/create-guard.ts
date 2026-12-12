@@ -236,6 +236,7 @@ export class CreateGuard implements OnInit, OnDestroy {
           notifyOnTrigger: guard.notifyOnTrigger,
           cronSchedule: guard.cronSchedule,
           notifications: guard.notifications,
+          isActive: guard.isActive
         });
       },
     });
