@@ -21,9 +21,9 @@ namespace DBGuardAPI.Controllers
         private readonly IDbContextFactory<ApplicationDbContext> _dbContextFactory;
         private readonly ILogger<NotificationsController> _logger;
         private readonly EntityViewGetter _entityViewGetter;
-        private readonly NotificationService _notificationService;
+        private readonly INotificationService _notificationService;
         private readonly UserManager<User> _userManager;
-        public NotificationsController(IDbContextFactory<ApplicationDbContext> dbContextFactory, ILogger<NotificationsController> logger, EntityViewGetter entityViewGetter, NotificationService notificationService, UserManager<User> userManager)
+        public NotificationsController(IDbContextFactory<ApplicationDbContext> dbContextFactory, ILogger<NotificationsController> logger, EntityViewGetter entityViewGetter, INotificationService notificationService, UserManager<User> userManager)
         {
             _dbContextFactory = dbContextFactory;
             _logger = logger;

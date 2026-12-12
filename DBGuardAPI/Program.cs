@@ -1,9 +1,12 @@
 using System.Text;
+using DBGuardAPI.Data.Configs;
 using DBGuardAPI.Data.Models;
 using DBGuardAPI.Helpers;
 using DBGuardAPI.Helpers.CustomFilters;
 using DBGuardAPI.JsonConverters;
 using DBGuardAPI.Services;
+using Hangfire;
+using Hangfire.PostgreSql;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
@@ -93,14 +96,13 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataPath, "dataprotection")))
     .SetApplicationName(builder.Environment.ApplicationName)
     .SetDefaultKeyLifetime(TimeSpan.FromDays(90)); // Rotate keys every 90 days
-
-
+builder.Services.AddHostedService<GuardJobReconciler>();
+builder.Services.AddTransient<IGuardScheduler, GuardScheduler>();
 builder.Services.AddScoped<JwtService>();
-builder.Services.AddHostedService<MonitorService>();
 builder.Services.AddHostedService<RefreshTokenCleaner>();
 builder.Services.AddSingleton<CredentialProtector>();
-builder.Services.AddTransient<GuardProcessor>();
-builder.Services.AddTransient<NotificationService>();
+builder.Services.AddTransient<IGuardProcessor, GuardProcessor>();
+builder.Services.AddTransient<INotificationService, NotificationService>();
 builder.Services.AddScoped<SieveProcessor>();
 builder.Services.AddScoped<ISieveCustomFilterMethods, GuardFilters>();
 builder.Services.AddScoped<EntityViewGetter>();
@@ -111,6 +113,9 @@ if (builder.Environment.IsProduction())
 {
     origins = builder.Configuration["Cors:Allowed-Origins"]!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)!;
 }
+builder.Services.AddOptions<BackgroundScheduler>()
+    .Bind(builder.Configuration.GetSection("JobScheduler"))
+    .ValidateOnStart();
 
 builder.Services.AddCors(options =>
 {
@@ -134,6 +139,19 @@ builder.Services.AddControllers().AddJsonOptions(options =>
     options.JsonSerializerOptions.Converters.Add(new CreateNotificationDTOConverter());
     options.JsonSerializerOptions.Converters.Add(new CreateNotificationProviderDTOConverter());
 });
+builder.Services.AddHangfire(options =>
+{
+    options.UsePostgreSqlStorage(p =>
+    {
+        p.UseNpgsqlConnection(builder.Configuration.GetConnectionString("DefaultConnection"));
+    });
+});
+builder.Services.AddHangfireServer(options =>
+{
+    var schedulerConfig = new BackgroundScheduler();
+    builder.Configuration.GetRequiredSection("BackgroundScheduler").Bind(schedulerConfig);
+    options.WorkerCount = schedulerConfig.WorkerMultiplier * Environment.ProcessorCount;
+});
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 builder.Services.AddHttpClient();
@@ -145,6 +163,7 @@ if (app.Environment.IsDevelopment())
 {
     app.UseCors(policyName: "Dev");
     app.MapOpenApi();
+    app.UseHangfireDashboard();
 }
 else
 {

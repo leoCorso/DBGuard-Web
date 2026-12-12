@@ -14,7 +14,7 @@ namespace DBGuardAPI.Data.Models.NotificationTransactions
         public bool Successful { get; set; }
         public string? ErrorMessage { get; set; }
         public Guard? Guard { get; set; }
-        public GuardNotification?  GuardNotification { get; set; }
+        public GuardNotification? GuardNotification { get; set; }
         public GuardChangeTransaction? GuardChangeTransaction { get; set; }
     }
 }

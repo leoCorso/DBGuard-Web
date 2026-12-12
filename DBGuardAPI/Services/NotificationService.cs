@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using System.Reflection.Metadata.Ecma335;
+using System.Text;
 using System.Text.Json;
 using DBGuardAPI.Data.DTOs.NotificationProviderDTOs;
 using DBGuardAPI.Data.Enums;
@@ -8,46 +9,74 @@ using DBGuardAPI.Data.Models.NotificationProviders;
 using DBGuardAPI.Data.Models.NotificationTransactions;
 using DBGuardAPI.Data.Models.ServiceProviders;
 using DBGuardAPI.Helpers;
+using Google.Protobuf.WellKnownTypes;
 using MailKit.Net.Smtp;
 using Microsoft.EntityFrameworkCore;
 using MimeKit;
 
 namespace DBGuardAPI.Services
 {
-    public class NotificationService
+    public interface INotificationService
     {
-        private readonly IDbContextFactory<ApplicationDbContext> _dbContextFactory;
+        Task ProcessNotification(int notificationId, int guardId, int guardChangeId);
+        Task TestEmailProviderAsync(string server, int port, string username, string password);
+        Task TestNotificationAsync(GuardNotification notification);
+    }
+    public class NotificationService: INotificationService
+    {
+        private readonly ApplicationDbContext _dbContext;
         private readonly ILogger<NotificationService> _logger;
         private readonly CredentialProtector _credentialProtector;
         private readonly IHttpClientFactory _httpClientFactory;
-        public NotificationService(IDbContextFactory<ApplicationDbContext> dbContextFactory, ILogger<NotificationService> logger, CredentialProtector credentialProtector, IHttpClientFactory httpClientFactory)
+        public NotificationService(ApplicationDbContext dbContext, ILogger<NotificationService> logger, CredentialProtector credentialProtector, IHttpClientFactory httpClientFactory)
         {
-            _dbContextFactory = dbContextFactory;
+            _dbContext = dbContext;
             _logger = logger;
             _credentialProtector = credentialProtector;
             _httpClientFactory = httpClientFactory;
         }
-        public async Task ProcesNotifications(List<GuardNotification> notifications, Guard guard, GuardChangeTransaction guardChange, string? message = null)
+        public async Task ProcessNotification(int notificationId, int guardId, int guardChangeId)
         {
-            foreach(GuardNotification notification in notifications) 
+            Guard? guard = await _dbContext.Guards.FindAsync(guardId);
+            if(guard is null || !guard.IsActive)
             {
-                switch (notification)
-                {
-                    case EmailNotification emailNotification:
-                        await SendEmailNotification(emailNotification, guard, guardChange);
-                        break;
-                    case HTTPNotification httpNotification:
-                        await SendHttpNotification(httpNotification, guard, guardChange);
-                        break;
-                    default:
-                        throw new NotImplementedException();
-                }
+                return;
             }
+            GuardNotification? notification = await _dbContext.GuardNotifications.FindAsync(notificationId);
+            if(notification is null)
+            {
+                _logger.LogWarning("Expected notification {NotificationId} was not found for the guard {GuardId}", notificationId, guardId);
+                return;
+            }
+            GuardChangeTransaction? guardChange = await _dbContext.GuardChangeTransactions.FindAsync(guardChangeId);
+            if(guardChange is null)
+            {
+                _logger.LogWarning("Expected guard change {GuardChangeId} was not found for Guard {GuardId}", guardChangeId, guardId);
+                return;
+            }
+            DatabaseConnection? guardDbConnection = await _dbContext.DatabaseConnections.FindAsync(guard.DatabaseConnectionId);
+            if(guardDbConnection is null)
+            {
+                _logger.LogWarning("Could not find the guard {GuardId} database connection {DatabaseConnectionId}", guardId, guard.DatabaseConnectionId);
+                return;
+            }
+            switch(notification)
+            {
+                case EmailNotification emailNotification:
+                    await SendEmailNotification(emailNotification, guard, guardDbConnection, guardChange);
+                    break;
+                case HTTPNotification httpNotification:
+                    await SendHttpNotification(httpNotification, guard, guardChange);
+                    break;
+                default:
+                    throw new NotImplementedException();
+            }
+            await _dbContext.SaveChangesAsync();
         }
-        private async Task SendEmailNotification(EmailNotification notification, Guard guard, GuardChangeTransaction guardChange)
+        private async Task SendEmailNotification(EmailNotification notification, Guard guard, DatabaseConnection guardDbConnection, GuardChangeTransaction guardChange)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            NotificationProvider? provider = await context.NotificationProviders.FindAsync(notification.NotificationProviderId);
+
+            NotificationProvider? provider = await _dbContext.NotificationProviders.FindAsync(notification.NotificationProviderId);
             if(provider is null)
             {
                 _logger.LogError("A notification was processed that had a non-existing notification provider {NotificationId} {ProviderId}", notification.Id, notification.NotificationProviderId);
@@ -168,17 +197,17 @@ $$"""
 
                 <tr style="border-bottom: 1px solid #f0f0f0;">
                   <td style="padding: 10px 0; color:#666666; font-size:13px; font-weight:bold; vertical-align:top;">Database Endpoint</td>
-                  <td style="padding: 10px 0; color:#1a1a2e; font-size:13px; vertical-align:top;">{{guard.DatabaseConnection!.EndPoint}}</td>
+                  <td style="padding: 10px 0; color:#1a1a2e; font-size:13px; vertical-align:top;">{{guardDbConnection.EndPoint}}</td>
                 </tr>
 
                 <tr style="border-bottom: 1px solid #f0f0f0;">
                   <td style="padding: 10px 0; color:#666666; font-size:13px; font-weight:bold; vertical-align:top;">Database</td>
-                  <td style="padding: 10px 0; color:#1a1a2e; font-size:13px; vertical-align:top;">{{guard.DatabaseConnection.DatabaseName}}</td>
+                  <td style="padding: 10px 0; color:#1a1a2e; font-size:13px; vertical-align:top;">{{guardDbConnection.DatabaseName}}</td>
                 </tr>
 
                 <tr>
                   <td style="padding: 10px 0; color:#666666; font-size:13px; font-weight:bold; vertical-align:top;">Database Engine</td>
-                  <td style="padding: 10px 0; color:#1a1a2e; font-size:13px; vertical-align:top;">{{guard.DatabaseConnection.DatabaseEngine}}</td>
+                  <td style="padding: 10px 0; color:#1a1a2e; font-size:13px; vertical-align:top;">{{guardDbConnection.DatabaseEngine}}</td>
                 </tr>
 
               </table>
@@ -240,16 +269,18 @@ $$"""
                 await smtp.DisconnectAsync(true);
                 emailTransaction.Successful = true;
                 _logger.LogInformation("An email notification was sent {NotificationId}", notification.Id);
+                await _dbContext.NotificationTransactions.AddAsync(emailTransaction);
+                await _dbContext.SaveChangesAsync();
             }
             catch (Exception ex)
             {
                 emailTransaction.Successful = false;
                 emailTransaction.ErrorMessage = ex.Message;
                 _logger.LogError(ex, "An email notification failed {NotificationId}", notification.Id);
+                await _dbContext.NotificationTransactions.AddAsync(emailTransaction);
+                await _dbContext.SaveChangesAsync();
+                throw;
             }
-
-            await context.NotificationTransactions.AddAsync(emailTransaction);
-            await context.SaveChangesAsync();
         }
     
         public async Task TestEmailProviderAsync(string server, int port, string username, string password)
@@ -424,8 +455,7 @@ $$"""
         private async Task TestHttpNotification(HTTPNotification httpNotification, HTTPProvider httpProvider)
         {
      
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            Guard? guard = await context.Guards.FindAsync(httpNotification.GuardId);
+            Guard? guard = await _dbContext.Guards.FindAsync(httpNotification.GuardId);
             if(guard is null)
             {
                 throw new ArgumentException("Could not find guard for notification");
@@ -512,16 +542,17 @@ $$"""
                 notificationTransactionBuilder.QueryParameters = ExtractQueryParametersFromUrl(request.RequestUri);
                 notificationTransactionBuilder.ResponseCode = response.StatusCode;
                 notificationTransactionBuilder.ResponseMessage = await response.Content.ReadAsStringAsync();
-
+                await _dbContext.NotificationTransactions.AddAsync(notificationTransactionBuilder);
+                await _dbContext.SaveChangesAsync();
             }
             catch (Exception ex) 
             {
                 notificationTransactionBuilder.Successful = false;
                 notificationTransactionBuilder.ErrorMessage = ex.Message;
+                await _dbContext.NotificationTransactions.AddAsync(notificationTransactionBuilder);
+                await _dbContext.SaveChangesAsync();
+                throw;
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            await context.NotificationTransactions.AddAsync(notificationTransactionBuilder);
-            await context.SaveChangesAsync();
         }
         private static HttpMethod ResolveHttpMethod(HTTPAction method) // Maps my enum to Http method class
         {

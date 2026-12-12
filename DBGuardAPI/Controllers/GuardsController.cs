@@ -46,9 +46,10 @@ namespace DBGuardAPI.Controllers
         private readonly CredentialProtector _credentialProtector;
         private readonly UserManager<User> _userManager;
         private readonly EntityViewGetter _entityViewGetter;
-        private readonly GuardProcessor _guardProcessor;
+        private readonly IGuardProcessor _guardProcessor;
+        private readonly IGuardScheduler _guardScheduler;
 
-        public GuardsController(IDbContextFactory<ApplicationDbContext> dbContextFactory, ILogger<GuardsController> logger, CredentialProtector credentialProtector, UserManager<User> user, EntityViewGetter entityViewGetter, GuardProcessor guardProcessor)
+        public GuardsController(IDbContextFactory<ApplicationDbContext> dbContextFactory, ILogger<GuardsController> logger, CredentialProtector credentialProtector, UserManager<User> user, EntityViewGetter entityViewGetter, IGuardProcessor guardProcessor, IGuardScheduler guardScheduler)
         {
             _dbContextFactory = dbContextFactory;
             _logger = logger;
@@ -56,6 +57,7 @@ namespace DBGuardAPI.Controllers
             _userManager = user;
             _entityViewGetter = entityViewGetter;
             _guardProcessor = guardProcessor;
+            _guardScheduler = guardScheduler;
         }
 
         /// <summary>
@@ -448,6 +450,7 @@ namespace DBGuardAPI.Controllers
                 };
                 await context.Guards.AddAsync(guard);
                 await context.SaveChangesAsync();
+                _guardScheduler.Sync(guard);
                 _logger.LogInformation("A new guard was created {GuardId}", guard.Id);
                 foreach(var notification in guard.GuardNotifications)
                 {
@@ -591,6 +594,7 @@ namespace DBGuardAPI.Controllers
                 notificationToEdit.LastEdited = DateTime.UtcNow;
             }
             await context.SaveChangesAsync();
+            _guardScheduler.Sync(guard);
             _logger.LogInformation("A guard was edited {GuardId}", guard.Id);
             foreach(GuardNotification newNotification in newNotifications)
             {
@@ -633,7 +637,8 @@ namespace DBGuardAPI.Controllers
             List<int> notificationsRemoved = await context.GuardNotifications.AsNoTracking().Where(noti => noti.GuardId == guardToDelete.Id).Select(noti => noti.Id).ToListAsync();
             context.Guards.Remove(guardToDelete);
             await context.SaveChangesAsync();
-            _logger.LogInformation("Delete a guard {GuardId}", guardId);
+            _guardScheduler.Remove(guardId);
+            _logger.LogInformation("Deleted a guard {GuardId}", guardId);
             foreach(int id in notificationsRemoved)
             {
                 _logger.LogInformation("A notificationw was removed {NotificationId}", id);
