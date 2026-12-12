@@ -55,6 +55,9 @@
                         [severity]="getGuardStateSeverity(change.guardState)"></p-tag></td>
                 <td><p-tag [value]="getEnumLabel(guardState, change.previousGuardState)"
                         [severity]="getGuardStateSeverity(change.previousGuardState)"></p-tag></td>
+                <td>
+                    <p-tag [value]="getEnumLabel(guardSources, change.source)" severity="contrast"></p-tag>
+                </td>
                 <td>{{ change.triggerQuery }}</td>
                 <td>{{ formatEnumKey(getEnumLabel(guardOperator, change.triggerOperator)) }}</td>
                 <td>{{ change.triggerValue }}</td>

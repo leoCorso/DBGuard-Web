@@ -66,7 +66,7 @@ namespace DBGuardAPI.Services
                     await SendEmailNotification(emailNotification, guard, guardDbConnection, guardChange);
                     break;
                 case HTTPNotification httpNotification:
-                    await SendHttpNotification(httpNotification, guard, guardChange);
+                    await SendHttpNotification(httpNotification, guard, guardDbConnection, guardChange);
                     break;
                 default:
                     throw new NotImplementedException();
@@ -118,6 +118,12 @@ namespace DBGuardAPI.Services
                         </tr>
                 """
                 : "";
+            string sourceValueElement = $"""
+                        <tr style="border-bottom: 1px solid #f0f0f0;">
+                            <td style="padding: 10px 0; color:#666666; font-size:13px; font-weight:bold; vertical-align:top;">Source</td>
+                            <td style="padding: 10px 0; color:#1a1a2e; font-size:13px; vertical-align:top;"> {guardChange.Source.ToString()}</td>
+                        </tr>
+                """;
 
             BodyBuilder bodyBuilder = new()
             {
@@ -189,6 +195,8 @@ $$"""
                 
                 <!-- Add trigger value  -->
                 {{ triggerValueElement }}
+
+                {{ sourceValueElement }}
 
                 <tr style="border-bottom: 1px solid #f0f0f0;">
                   <td style="padding: 10px 0; color:#666666; font-size:13px; font-weight:bold; vertical-align:top;">Expression</td>
@@ -387,6 +395,14 @@ $$"""
                     </span>
                   </td>
                 </tr>
+                <tr style="border-bottom: 1px solid #f0f0f0;">
+                  <td style="padding: 10px 0; color:#666666; font-size:13px; font-weight:bold; vertical-align:top;">Source</td>
+                  <td style="padding: 10px 0; vertical-align:top;">
+                    <span style="display:inline-block; background-color:black; color:white; font-size:12px; font-weight:bold; padding: 3px 10px; border-radius:12px;">
+                      Test Trigger
+                    </span>
+                  </td>
+                </tr>
 
                 <tr style="border-bottom: 1px solid #f0f0f0;">
                   <td style="padding: 10px 0; color:#666666; font-size:13px; font-weight:bold; vertical-align:top;">Expression</td>
@@ -485,7 +501,7 @@ $$"""
             var response = await client.SendAsync(request);
 
         }
-        private async Task SendHttpNotification(HTTPNotification notification, Guard guard, GuardChangeTransaction guardChange)
+        private async Task SendHttpNotification(HTTPNotification notification, Guard guard, DatabaseConnection guardDbConnection, GuardChangeTransaction guardChange)
         {
             var notificationTransactionBuilder = new HTTPNotificationTransaction
             {
@@ -521,7 +537,7 @@ $$"""
                 }
                 if (notification.BodyData is not null && notification.BodyType is not null)
                 {
-                    string bodyData = ResolveHttpPlaceholders(notification.BodyData, guard, guardChange);
+                    string bodyData = ResolveHttpPlaceholders(notification.BodyData, guard, guardDbConnection, guardChange);
                     request.Content = BuildHttpBody(notification.BodyType.Value, bodyData);
                 }
                 var response = await client.SendAsync(request);
@@ -576,7 +592,7 @@ $$"""
             string seperator = baseUrl.Contains('?') ? "&" : "?"; // If url contains query params we want to append
             return $"{baseUrl}{seperator}{query}";
         }
-        private static string ResolveHttpPlaceholders(string bodyData, Guard guard, GuardChangeTransaction guardChange)
+        private static string ResolveHttpPlaceholders(string bodyData, Guard guard, DatabaseConnection guardDbConnection, GuardChangeTransaction guardChange)
         {
             return bodyData
                 .Replace("{{_guardId}}", guardChange.GuardId.ToString())
@@ -589,10 +605,11 @@ $$"""
                 .Replace("{{_guardValue}}", guardChange.TriggerValue.ToString())
                 .Replace("{{_resultValue}}", guardChange.TriggeredValue.ToString())
                 .Replace("{{_changeMessage}}", guardChange.Message ?? string.Empty)
-                .Replace("{{_databaseEndpoint}}", guardChange.DatabaseConnectionEndPoint)
-                .Replace("{{_databaseEngine}}", guardChange.DatabaseConnectionEngine.ToString())
+                .Replace("{{_databaseEndpoint}}", guardDbConnection.EndPoint)
+                .Replace("{{_databaseEngine}}", guardDbConnection.DatabaseEngine.ToString())
                 .Replace("{{_databaseName}}", guardChange.DatabaseName)
-                .Replace("{{_databaseUsername}}", guardChange.DatabaseConnectionUsername);
+                .Replace("{{_databaseUsername}}", guardDbConnection.Username)
+                .Replace("{{_source}}", guardChange.Source.ToString());
         }
         private static HttpContent BuildHttpBody(HTTPBodyType bodyType, string bodyData)
         {

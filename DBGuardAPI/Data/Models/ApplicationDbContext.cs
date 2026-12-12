@@ -95,6 +95,10 @@ namespace DBGuardAPI.Data.Models
                     .IsRequired(false)
                     .OnDelete(DeleteBehavior.Cascade);
             });
+            builder.Entity<GuardChangeTransaction>(gc =>
+            {
+                gc.Property(gc => gc.Source).HasConversion<string>();
+            });
             builder.Entity<HTTPNotificationTransaction>(httpTransaction =>
             {
                 httpTransaction

@@ -94,6 +94,7 @@ export class CreateHttpNotification
     { label: 'Database engine', value: '{{_databaseEngine}}' },
     { label: 'Database name', value: '{{_databaseName}}' },
     { label: 'Database username', value: '{{_databaseUsername}}' },
+    { label: 'Source', value: '{{_source}}'},
   ];
 
   private analyticsService = inject(AnalyticsService);

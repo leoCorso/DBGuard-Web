@@ -260,7 +260,8 @@ namespace DBGuardAPI.Controllers
                     DatabaseConnectionEngine = change.DatabaseConnectionEngine,
                     DatabaseConnectionUsername = change.DatabaseConnectionUsername,
                     TriggeredValue = change.TriggeredValue,
-                    Message = change.Message
+                    Message = change.Message,
+                    Source = change.Source
                     })
                 .AsQueryable();
             return (await _entityViewGetter.GetPagedResponseAsync<GuardChangeTransactionDTO>(sieveParams, query));
@@ -486,7 +487,7 @@ namespace DBGuardAPI.Controllers
                 _logger.LogError("A manual guard run was attempted for an invalid guard id {GuardId}", guardId);
                 return NotFound();
             }
-            await _guardProcessor.ProcessGuardAsync(guardId);
+            await _guardProcessor.ProcessGuardAsync(guardId, GuardSource.Manual);
             Guard guardAfterProcessing = (await context.Guards.FindAsync(guardId))!;
             return guardAfterProcessing.GuardState;
         }

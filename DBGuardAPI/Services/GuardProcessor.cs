@@ -19,7 +19,7 @@ namespace DBGuardAPI.Services
 {
     public interface IGuardProcessor
     {
-        Task ProcessGuardAsync(int guardId);
+        Task ProcessGuardAsync(int guardId, GuardSource source);
     }
     public class GuardProcessor: IGuardProcessor
     {
@@ -49,7 +49,7 @@ namespace DBGuardAPI.Services
         /// </summary>
         /// <param name="guardId"></param>
         /// <returns></returns>
-        public async Task ProcessGuardAsync(int guardId)
+        public async Task ProcessGuardAsync(int guardId, GuardSource source = GuardSource.Schedule)
         {
             var guard = await _dbContext.Guards
                 .AsNoTracking()
@@ -113,7 +113,8 @@ namespace DBGuardAPI.Services
                 DatabaseConnectionEndPoint = guardDbConnection.EndPoint,
                 DatabaseName = guardDbConnection.DatabaseName,
                 DatabaseConnectionEngine = guardDbConnection.DatabaseEngine,
-                DatabaseConnectionUsername = guardDbConnection.Username!
+                DatabaseConnectionUsername = guardDbConnection.Username!,
+                Source = source
             };
             _dbContext.GuardChangeTransactions.Add(changeTransaction);
             await _dbContext.SaveChangesAsync();

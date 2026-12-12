@@ -10,6 +10,7 @@ import { formatEnumKey, getEnumLabel } from '../../../helpers/enum-helper';
 import { getGuardStateSeverity } from '../../../helpers/guard-state-helper';
 import { GuardChangeTransactionDTO } from '../../../interfaces/guard-change-transaction-dto';
 import { TrackClick } from '../../../directives/track-click';
+import { GuardSource } from '../../../enums/guard-source';
 
 @Component({
   selector: 'app-guard-change-detail-pane',
@@ -23,6 +24,7 @@ export class GuardChangeDetailPane {
   public guardStates = GuardState;
   public guardOperators = GuardOperator;
   public databaseEngines = DatabaseEngine;
+  public sources = GuardSource;
   public getEnumLabel = getEnumLabel;
   public getGuardStateSeverity = getGuardStateSeverity;
   public formatEnumKey = formatEnumKey;

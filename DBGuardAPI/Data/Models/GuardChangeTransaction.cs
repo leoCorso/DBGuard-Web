@@ -12,6 +12,7 @@ namespace DBGuardAPI.Data.Models
         public GuardState PreviousGuardState { get; set; }
         public required string TriggerQuery { get; set; }
         public GuardOperator TriggerOperator { get; set; }
+        public GuardSource Source { get; set; } = GuardSource.Schedule;
         public int TriggerValue { get; set; }
         public int? TriggeredValue { get; set; } // The value of result set which triggered or untriggered query
         public string? Message { get; set; } //  Message log

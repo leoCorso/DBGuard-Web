@@ -1,5 +1,6 @@
 import { DatabaseEngine } from "../enums/database-engines";
 import { GuardOperator } from "../enums/guard-operator";
+import { GuardSource } from "../enums/guard-source";
 import { GuardState } from "../enums/guard-state";
 
 export interface GuardChangeTransactionDTO {
@@ -17,7 +18,8 @@ export interface GuardChangeTransactionDTO {
     databaseName: string,
     databaseConnectionEngine: DatabaseEngine,
     databaseConnectionUsername?: string,
-    message?: string
+    message?: string,
+    source: GuardSource
 }
 export interface GuardChangeItemDTO {
     month: string,

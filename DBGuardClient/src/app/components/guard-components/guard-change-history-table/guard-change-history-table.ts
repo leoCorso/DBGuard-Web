@@ -19,6 +19,7 @@ import { EntityChangeService } from '../../../services/entity-change-service';
 import { FilterItem } from '../../shared/filter-item/filter-item';
 import { PreviewTable } from '../../shared/preview-table/preview-table';
 import { TrackClick } from '../../../directives/track-click';
+import { GuardSource } from '../../../enums/guard-source';
 
 @Component({
   selector: 'app-guard-change-history-table',
@@ -36,11 +37,13 @@ export class GuardChangeHistoryTable
   public getGuardStateSeverity = getGuardStateSeverity;
   public guardStates = enumToOptions(GuardState);
   public guardOperators = enumToOptions(GuardOperator);
+  public sources = enumToOptions(GuardSource);
   public databaseEngines = enumToOptions(DatabaseEngine);
   private guardService = inject(EntityChangeService);
   public guardState = GuardState;
   public guardOperator = GuardOperator;
   public databaseEngine = DatabaseEngine;
+  public guardSources = GuardSource;
   public guardId = input<number>();
   public override columns: Column[] = [
     { field: 'id', header: 'Id', sortable: true },
@@ -48,6 +51,7 @@ export class GuardChangeHistoryTable
     { field: 'guardId', header: 'Guard id', sortable: true },
     { field: 'guardState', header: 'Guard state', sortable: true },
     { field: 'previousGuardState', header: 'Changed from', sortable: true },
+    { field: 'source', header: 'Source', sortable: true },
     { field: 'triggerQuery', header: 'Trigger query', sortable: false },
     { field: 'triggerOperator', header: 'Trigger operator', sortable: true },
     { field: 'triggerValue', header: 'Trigger value', sortable: true },
@@ -132,6 +136,14 @@ export class GuardChangeHistoryTable
         type: 'multi-select',
         options: this.guardStates,
         placeholder: 'Filter by previous state',
+      },
+      {
+        field: 'source',
+        label: 'Source',
+        isTableFilter: true,
+        type: 'multi-select',
+        options: this.sources,
+        placeholder: 'Filter by guard source',
       },
       {
         field: 'triggerQuery',

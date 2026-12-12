@@ -35,5 +35,7 @@ namespace DBGuardAPI.Data.DTOs.GuardDTOs
         public string? DatabaseConnectionUsername { get; set; }
         [Sieve(CanSort = true, CanFilter = true)]
         public string? Message { get; set; }
+        [Sieve(CanSort = true, CanFilter = true)]
+        public GuardSource Source { get; set; }
     }
 }
