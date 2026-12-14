@@ -79,8 +79,9 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("text")
                         .HasColumnName("created_by_user_id");
 
-                    b.Property<int>("DatabaseEngine")
-                        .HasColumnType("integer")
+                    b.Property<string>("DatabaseEngine")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("database_engine");
 
                     b.Property<string>("DatabaseName")
@@ -148,8 +149,9 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("text")
                         .HasColumnName("guard_name");
 
-                    b.Property<int>("GuardState")
-                        .HasColumnType("integer")
+                    b.Property<string>("GuardState")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("guard_state");
 
                     b.Property<bool>("IsActive")
@@ -189,8 +191,9 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("text")
                         .HasColumnName("trigger_column");
 
-                    b.Property<int>("TriggerOperator")
-                        .HasColumnType("integer")
+                    b.Property<string>("TriggerOperator")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("trigger_operator");
 
                     b.Property<string>("TriggerQuery")
@@ -228,8 +231,9 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("text")
                         .HasColumnName("database_connection_end_point");
 
-                    b.Property<int>("DatabaseConnectionEngine")
-                        .HasColumnType("integer")
+                    b.Property<string>("DatabaseConnectionEngine")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("database_connection_engine");
 
                     b.Property<int?>("DatabaseConnectionId")
@@ -249,16 +253,18 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("guard_id");
 
-                    b.Property<int>("GuardState")
-                        .HasColumnType("integer")
+                    b.Property<string>("GuardState")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("guard_state");
 
                     b.Property<string>("Message")
                         .HasColumnType("text")
                         .HasColumnName("message");
 
-                    b.Property<int>("PreviousGuardState")
-                        .HasColumnType("integer")
+                    b.Property<string>("PreviousGuardState")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("previous_guard_state");
 
                     b.Property<string>("Source")
@@ -270,8 +276,9 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("timestamp");
 
-                    b.Property<int>("TriggerOperator")
-                        .HasColumnType("integer")
+                    b.Property<string>("TriggerOperator")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("trigger_operator");
 
                     b.Property<string>("TriggerQuery")
@@ -328,8 +335,9 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("notification_provider_id");
 
-                    b.Property<int>("NotificationType")
-                        .HasColumnType("integer")
+                    b.Property<string>("NotificationType")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("notification_type");
 
                     b.HasKey("Id")
@@ -346,7 +354,7 @@ namespace DBGuardAPI.Migrations
 
                     b.ToTable("guard_notifications", (string)null);
 
-                    b.HasDiscriminator<int>("NotificationType");
+                    b.HasDiscriminator<string>("NotificationType");
 
                     b.UseTphMappingStrategy();
                 });
@@ -376,8 +384,9 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("guard_notification_id");
 
-                    b.Property<int>("NotificationType")
-                        .HasColumnType("integer")
+                    b.Property<string>("NotificationType")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("notification_type");
 
                     b.Property<bool>("Successful")
@@ -402,7 +411,7 @@ namespace DBGuardAPI.Migrations
 
                     b.ToTable("notification_transactions", (string)null);
 
-                    b.HasDiscriminator<int>("NotificationType");
+                    b.HasDiscriminator<string>("NotificationType");
 
                     b.UseTphMappingStrategy();
                 });
@@ -468,8 +477,9 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_edited_date");
 
-                    b.Property<int>("ProviderType")
-                        .HasColumnType("integer")
+                    b.Property<string>("ProviderType")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("provider_type");
 
                     b.HasKey("Id")
@@ -480,7 +490,7 @@ namespace DBGuardAPI.Migrations
 
                     b.ToTable("notification_providers", (string)null);
 
-                    b.HasDiscriminator<int>("ProviderType");
+                    b.HasDiscriminator<string>("ProviderType");
 
                     b.UseTphMappingStrategy();
                 });
@@ -779,7 +789,7 @@ namespace DBGuardAPI.Migrations
 
                     b.ToTable("guard_notifications", (string)null);
 
-                    b.HasDiscriminator().HasValue(0);
+                    b.HasDiscriminator().HasValue("Email");
                 });
 
             modelBuilder.Entity("DBGuardAPI.Data.Models.GuardNotifications.HTTPNotification", b =>
@@ -790,12 +800,13 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("text")
                         .HasColumnName("body_data");
 
-                    b.Property<int?>("BodyType")
-                        .HasColumnType("integer")
+                    b.Property<string>("BodyType")
+                        .HasColumnType("text")
                         .HasColumnName("body_type");
 
-                    b.Property<int>("HttpMethod")
-                        .HasColumnType("integer")
+                    b.Property<string>("HttpMethod")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("http_method");
 
                     b.Property<Dictionary<string, string>>("QueryParameters")
@@ -815,7 +826,7 @@ namespace DBGuardAPI.Migrations
 
                     b.ToTable("guard_notifications", (string)null);
 
-                    b.HasDiscriminator().HasValue(1);
+                    b.HasDiscriminator().HasValue("HTTP");
                 });
 
             modelBuilder.Entity("DBGuardAPI.Data.Models.NotificationTransactions.EmailNotificationTransaction", b =>
@@ -849,7 +860,7 @@ namespace DBGuardAPI.Migrations
 
                     b.ToTable("notification_transactions", (string)null);
 
-                    b.HasDiscriminator().HasValue(0);
+                    b.HasDiscriminator().HasValue("Email");
                 });
 
             modelBuilder.Entity("DBGuardAPI.Data.Models.NotificationTransactions.HTTPNotificationTransaction", b =>
@@ -860,12 +871,13 @@ namespace DBGuardAPI.Migrations
                         .HasColumnType("text")
                         .HasColumnName("body_data");
 
-                    b.Property<int?>("BodyType")
-                        .HasColumnType("integer")
+                    b.Property<string>("BodyType")
+                        .HasColumnType("text")
                         .HasColumnName("body_type");
 
-                    b.Property<int>("HttpMethod")
-                        .HasColumnType("integer")
+                    b.Property<string>("HttpMethod")
+                        .IsRequired()
+                        .HasColumnType("text")
                         .HasColumnName("http_method");
 
                     b.Property<Dictionary<string, string>>("QueryParameters")
@@ -893,7 +905,7 @@ namespace DBGuardAPI.Migrations
 
                     b.ToTable("notification_transactions", (string)null);
 
-                    b.HasDiscriminator().HasValue(1);
+                    b.HasDiscriminator().HasValue("HTTP");
                 });
 
             modelBuilder.Entity("DBGuardAPI.Data.Models.NotificationProviders.HTTPProvider", b =>
@@ -902,7 +914,7 @@ namespace DBGuardAPI.Migrations
 
                     b.ToTable("notification_providers", (string)null);
 
-                    b.HasDiscriminator().HasValue(1);
+                    b.HasDiscriminator().HasValue("HTTP");
                 });
 
             modelBuilder.Entity("DBGuardAPI.Data.Models.ServiceProviders.EmailProvider", b =>
@@ -935,7 +947,7 @@ namespace DBGuardAPI.Migrations
 
                     b.ToTable("notification_providers", (string)null);
 
-                    b.HasDiscriminator().HasValue(0);
+                    b.HasDiscriminator().HasValue("Email");
                 });
 
             modelBuilder.Entity("DBGuardAPI.Data.Models.AnalyticsConsent", b =>

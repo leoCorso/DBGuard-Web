@@ -1,6 +1,6 @@
 ﻿using DBGuardAPI.Data.Models;
 using Hangfire;
-
+using DBGuardAPI.Data.Enums;
 namespace DBGuardAPI.Services
 {
     public interface IGuardScheduler
@@ -16,7 +16,7 @@ namespace DBGuardAPI.Services
         {
             if(guard.IsActive)
             {
-                _jobs.AddOrUpdate<GuardProcessor>(JobId(guard.Id), p => p.ProcessGuardAsync(guard.Id), guard.CronSchedule.ToString());
+                _jobs.AddOrUpdate<GuardProcessor>(JobId(guard.Id), p => p.ProcessGuardAsync(guard.Id, GuardSource.Schedule), guard.CronSchedule.ToString());
             }
             else
             {

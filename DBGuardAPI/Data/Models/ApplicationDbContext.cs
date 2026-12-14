@@ -54,6 +54,7 @@ namespace DBGuardAPI.Data.Models
                     .WithOne(gct => gct.DatabaseConnection)
                     .HasForeignKey(gct => gct.DatabaseConnectionId)
                     .OnDelete(DeleteBehavior.SetNull);
+                databaseConnection.Property(dc => dc.DatabaseEngine).HasConversion<string>();
             });
             builder.Entity<NotificationProvider>(notificationProvider =>
             {
@@ -82,6 +83,8 @@ namespace DBGuardAPI.Data.Models
                     .OnDelete(DeleteBehavior.SetNull);
                 guard.Property(g => g.CronSchedule)
                     .HasConversion(v => v.Expression, v => new Helpers.CronSchedule(v));
+                guard.Property(g => g.TriggerOperator).HasConversion<string>();
+                guard.Property(g => g.GuardState).HasConversion<string>();
             });
             builder.Entity<NotificationTransaction>(notificationTransactions =>
             {
@@ -94,10 +97,19 @@ namespace DBGuardAPI.Data.Models
                     .HasForeignKey(nt => nt.GuardChangeTransactionId)
                     .IsRequired(false)
                     .OnDelete(DeleteBehavior.Cascade);
+                notificationTransactions.Property(nt => nt.NotificationType).HasConversion<string>();
             });
             builder.Entity<GuardChangeTransaction>(gc =>
             {
                 gc.Property(gc => gc.Source).HasConversion<string>();
+                gc.Property(gc => gc.DatabaseConnectionEngine).HasConversion<string>();
+                gc.Property(gc => gc.TriggerOperator).HasConversion<string>();
+                gc.Property(gc => gc.GuardState).HasConversion<string>();
+                gc.Property(gc => gc.PreviousGuardState).HasConversion<string>();
+            });
+            builder.Entity<NotificationProvider>(np =>
+            {
+                np.Property(np => np.ProviderType).HasConversion<string>();
             });
             builder.Entity<HTTPNotificationTransaction>(httpTransaction =>
             {
@@ -107,6 +119,8 @@ namespace DBGuardAPI.Data.Models
                 httpTransaction
                     .Property(ht => ht.QueryParameters)
                     .HasColumnType("jsonb");
+                httpTransaction.Property(ht => ht.HttpMethod).HasConversion<string>();
+                httpTransaction.Property(ht => ht.BodyType).HasConversion<string>();
             });
             builder.Entity<GuardNotification>(guardNotification =>
             {
@@ -123,6 +137,7 @@ namespace DBGuardAPI.Data.Models
                 .WithMany(u => u.Notifications)
                 .HasForeignKey(n => n.CreatedByUserId)
                 .OnDelete(DeleteBehavior.SetNull);
+                guardNotification.Property(gn => gn.NotificationType).HasConversion<string>();
 
             });
             builder.Entity<HTTPNotification>(httpNotification =>
@@ -133,6 +148,8 @@ namespace DBGuardAPI.Data.Models
                 httpNotification
                 .Property(hn => hn.QueryParameters)
                 .HasColumnType("jsonb");
+                httpNotification.Property(hn => hn.HttpMethod).HasConversion<string>();
+                httpNotification.Property(hn => hn.BodyType).HasConversion<string>();
             });
             builder.Entity<AnalyticsConsent>(analyticsConsent =>
             {

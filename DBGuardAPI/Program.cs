@@ -150,7 +150,7 @@ builder.Services.AddHangfireServer(options =>
 {
     var schedulerConfig = new BackgroundScheduler();
     builder.Configuration.GetRequiredSection("BackgroundScheduler").Bind(schedulerConfig);
-    options.WorkerCount = schedulerConfig.WorkerMultiplier * Environment.ProcessorCount;
+    options.WorkerCount = schedulerConfig.WorkerCount;
 });
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
@@ -163,7 +163,7 @@ if (app.Environment.IsDevelopment())
 {
     app.UseCors(policyName: "Dev");
     app.MapOpenApi();
-    app.UseHangfireDashboard();
+    //app.UseHangfireDashboard();
 }
 else
 {

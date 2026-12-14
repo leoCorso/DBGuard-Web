@@ -2,6 +2,6 @@
 {
     public class BackgroundScheduler
     {
-        public int WorkerMultiplier { get; set; } = 5;
+        public int WorkerCount { get; set; } = 5;
     }
 }
