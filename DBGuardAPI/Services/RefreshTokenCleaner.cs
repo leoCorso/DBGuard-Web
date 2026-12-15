@@ -24,7 +24,7 @@ namespace DBGuardAPI.Services
         }
         private async Task CleanUp(CancellationToken stoppingToken)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
+            using var context = await _dbContextFactory.CreateDbContextAsync(stoppingToken);
             int deletedCount = await context.RefreshTokens
                 .Where(token => token.Expires < DateTime.UtcNow || token.IsRevoked)
                 .ExecuteDeleteAsync(stoppingToken);

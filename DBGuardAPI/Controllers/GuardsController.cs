@@ -491,7 +491,7 @@ namespace DBGuardAPI.Controllers
                 _logger.LogError("A manual guard run was attempted for an invalid guard id {GuardId}", guardId);
                 return NotFound();
             }
-            await _guardProcessor.ProcessGuardAsync(guardId, GuardSource.Manual);
+            await _guardProcessor.ProcessGuardAsync(guardId,CancellationToken.None, GuardSource.Manual);
             Guard guardAfterProcessing = (await _dbContext.Guards.FindAsync(guardId, ct))!;
             return guardAfterProcessing.GuardState;
         }

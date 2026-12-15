@@ -154,7 +154,7 @@ namespace DBGuardAPI.Controllers
         }
         [HttpPost(nameof(Login))]
         [AllowAnonymous]
-        public async Task<ActionResult<AuthResult>> Login(LoginRequest loginRequest)
+        public async Task<ActionResult<AuthResult>> Login(LoginRequest loginRequest, CancellationToken ct)
         {
             var signInResult = await _signInManager.PasswordSignInAsync(loginRequest.Username, loginRequest.Password, isPersistent: false, lockoutOnFailure: false);
             User? user = await _userManager.FindByNameAsync(loginRequest.Username);

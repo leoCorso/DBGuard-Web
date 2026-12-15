@@ -19,7 +19,7 @@ namespace DBGuardAPI.Services
 {
     public interface IGuardProcessor
     {
-        Task ProcessGuardAsync(int guardId, GuardSource source);
+        Task ProcessGuardAsync(int guardId, CancellationToken ct, GuardSource source);
     }
     public class GuardProcessor: IGuardProcessor
     {
@@ -29,13 +29,15 @@ namespace DBGuardAPI.Services
         private readonly IBackgroundJobClient _jobs;
         private readonly IRecurringJobManager _reccuringJobs;
         private readonly ILogger<GuardProcessor> _logger;
+        private readonly IConfiguration _config;
         public GuardProcessor
             (ApplicationDbContext dbContext, 
             ILogger<GuardProcessor> logger, 
             CredentialProtector credentialProtector,
             INotificationService notificationService, 
             IBackgroundJobClient jobs,
-            IRecurringJobManager reccuringJobs)
+            IRecurringJobManager reccuringJobs,
+            IConfiguration config)
         {
             _dbContext = dbContext;
             _logger = logger;
@@ -43,17 +45,18 @@ namespace DBGuardAPI.Services
             _notificationService = notificationService;
             _jobs = jobs;
             _reccuringJobs = reccuringJobs;
+            _config = config;
         }
         /// <summary>
         /// Runs the guard job to determine the guard state change. If state has changed it updates the guard, guard change transaction and enques a job for each enabled notificatio
         /// </summary>
         /// <param name="guardId"></param>
         /// <returns></returns>
-        public async Task ProcessGuardAsync(int guardId, GuardSource source = GuardSource.Schedule)
+        public async Task ProcessGuardAsync(int guardId, CancellationToken ct = default, GuardSource source = GuardSource.Schedule)
         {
             var guard = await _dbContext.Guards
                 .AsNoTracking()
-                .FirstOrDefaultAsync(g => g.Id == guardId);
+                .FirstOrDefaultAsync(g => g.Id == guardId, ct);
 
             if(guard is null || !guard.IsActive)
             {
@@ -66,25 +69,25 @@ namespace DBGuardAPI.Services
             }
             var guardDbConnection = await _dbContext.DatabaseConnections
                 .AsNoTracking()
-                .FirstOrDefaultAsync(db => db.Id == guard.DatabaseConnectionId);
+                .FirstOrDefaultAsync(db => db.Id == guard.DatabaseConnectionId, ct);
             if(guardDbConnection is null)
             {
                 _logger.LogWarning("Could not find database connection {DatabaseConnectionId} when evaluating guard {GuardId}", guard.DatabaseConnectionId, guardId);
                 return;
             }
-            var guardChange = await EvaluateGuardStateAsync(guard, guardDbConnection);
+            var guardChange = await EvaluateGuardStateAsync(guard, guardDbConnection, ct);
             var now = DateTime.UtcNow;
             if(guardChange is null)
             {
                 await _dbContext.Guards.Where(g => g.Id == guardId)
-                    .ExecuteUpdateAsync(S => S.SetProperty(g => g.LastRun, now));
+                    .ExecuteUpdateAsync(S => S.SetProperty(g => g.LastRun, now), ct);
                 return;
             }
 
             int triggeredInc = guardChange.NewState == GuardState.Triggered ? 1 : 0;
             int errorInc = guardChange.NewState == GuardState.Error ? 1 : 0;
             
-            using var tx = await _dbContext.Database.BeginTransactionAsync();
+            using var tx = await _dbContext.Database.BeginTransactionAsync(ct);
             // Change the state only if its still what we evaluated against
             int updated = await _dbContext.Guards
                 .Where(g => g.Id == guardId && g.GuardState == guardChange.PreviousState)
@@ -92,7 +95,7 @@ namespace DBGuardAPI.Services
                     .SetProperty(g => g.GuardState, guardChange.NewState)
                     .SetProperty(g => g.LastRun, now)
                     .SetProperty(g => g.TotalTriggers, g => g.TotalTriggers + triggeredInc)
-                    .SetProperty(g => g.TotalErrors, g => g.TotalTriggers + errorInc));
+                    .SetProperty(g => g.TotalErrors, g => g.TotalTriggers + errorInc), ct);
             if(updated == 0)
             {
                 await tx.RollbackAsync();
@@ -117,8 +120,8 @@ namespace DBGuardAPI.Services
                 Source = source
             };
             _dbContext.GuardChangeTransactions.Add(changeTransaction);
-            await _dbContext.SaveChangesAsync();
-            await tx.CommitAsync();
+            await _dbContext.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
 
             // If change type send notification is enabled send notification
             bool sendNotification = changeTransaction.GuardState switch
@@ -133,7 +136,7 @@ namespace DBGuardAPI.Services
                 var notificationIds = await _dbContext.GuardNotifications.Where(n => n.GuardId == guardId).Select(n => n.Id).ToListAsync();
                 foreach(var id in notificationIds)
                 {
-                    _jobs.Enqueue<NotificationService>(n => n.ProcessNotification(id, guard.Id, changeTransaction.Id));
+                    _jobs.Enqueue<NotificationService>(n => n.ProcessNotification(id, guard.Id, changeTransaction.Id, CancellationToken.None));
                 }
             }
         }
@@ -143,7 +146,7 @@ namespace DBGuardAPI.Services
         /// </summary>
         /// <param name="guard"></param> The guard to evaluate
         /// <returns></returns> Returns a GuardChangeDTO object with the previous and new guard states or null if the guard state has not changed
-        private async Task<GuardChangeDTO?> EvaluateGuardStateAsync(Guard guard, DatabaseConnection guardDbConnection)
+        private async Task<GuardChangeDTO?> EvaluateGuardStateAsync(Guard guard, DatabaseConnection guardDbConnection, CancellationToken ct)
         {
             try
             {
@@ -156,10 +159,15 @@ namespace DBGuardAPI.Services
                 string? password = guardDbConnection?.Password is not null ? _credentialProtector.Decrypt(guardDbConnection.Password!) : null;
 
                 string connectionString = QueryHelper.BuildConnectionString(databaseEngine, endpoint, database, username, password);
-                using IDbConnection connection = QueryHelper.GetDatabaseConnection(databaseEngine, connectionString);
+                await using DbConnection connection = QueryHelper.GetDatabaseConnection(databaseEngine, connectionString);
+                var command = new CommandDefinition(
+                    commandText: query,
+                    parameters: null,
+                    commandTimeout: _config.GetValue("GuardQueryTimeoutSeconds", 30),
+                    cancellationToken: ct
+                    );
                 connection.Open();
-                IDictionary<string, object> resultSet = connection.QuerySingle(query);
-
+                var resultSet = (IDictionary<string, object>)await connection.QuerySingleAsync(command);
                 if (!TriggerHelper.ColumnExistsInSet(countColumn, resultSet))
                 {
                     if (guard.GuardState != GuardState.Error)
