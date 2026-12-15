@@ -27,6 +27,7 @@ using Sieve.Services;
 using static Microsoft.EntityFrameworkCore.DbLoggerCategory;
 using System.Globalization;
 using DBGuardAPI.Data.DTOs.Shared;
+using Microsoft.Extensions.Options;
 
 namespace DBGuardAPI.Controllers
 {
@@ -41,23 +42,32 @@ namespace DBGuardAPI.Controllers
     [Authorize]
     public class GuardsController: ControllerBase
     {
-        private readonly IDbContextFactory<ApplicationDbContext> _dbContextFactory;
+        private readonly ApplicationDbContext _dbContext;
         private readonly ILogger<GuardsController> _logger;
         private readonly CredentialProtector _credentialProtector;
         private readonly UserManager<User> _userManager;
         private readonly EntityViewGetter _entityViewGetter;
         private readonly IGuardProcessor _guardProcessor;
         private readonly IGuardScheduler _guardScheduler;
-
-        public GuardsController(IDbContextFactory<ApplicationDbContext> dbContextFactory, ILogger<GuardsController> logger, CredentialProtector credentialProtector, UserManager<User> user, EntityViewGetter entityViewGetter, IGuardProcessor guardProcessor, IGuardScheduler guardScheduler)
+        private readonly IConfiguration _config;
+        public GuardsController(
+            ApplicationDbContext dbContext, 
+            ILogger<GuardsController> logger, 
+            CredentialProtector credentialProtector, 
+            UserManager<User> user, 
+            EntityViewGetter entityViewGetter, 
+            IGuardProcessor guardProcessor, 
+            IGuardScheduler guardScheduler,
+            IConfiguration config)
         {
-            _dbContextFactory = dbContextFactory;
+            _dbContext = dbContext;
             _logger = logger;
             _credentialProtector = credentialProtector;
             _userManager = user;
             _entityViewGetter = entityViewGetter;
             _guardProcessor = guardProcessor;
             _guardScheduler = guardScheduler;
+            _config = config;
         }
 
         /// <summary>
@@ -66,10 +76,9 @@ namespace DBGuardAPI.Controllers
         /// <returns>The guard reference data.</returns>
         [ProducesResponseType<CreateGuardsReferenceData>(StatusCodes.Status200OK)]
         [HttpGet(nameof(GetCreateGuardsReferenceData))]
-        public async Task<ActionResult<CreateGuardsReferenceData>> GetCreateGuardsReferenceData()
+        public async Task<ActionResult<CreateGuardsReferenceData>> GetCreateGuardsReferenceData(CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            List<SimpleDatabaseConnectionDTO> connections = await context.DatabaseConnections
+            List<SimpleDatabaseConnectionDTO> connections = await _dbContext.DatabaseConnections
                 .AsNoTracking()
                 .Select(connection => new SimpleDatabaseConnectionDTO
                 {
@@ -79,11 +88,11 @@ namespace DBGuardAPI.Controllers
                     DatabaseName = connection.DatabaseName,
                     Username = connection.Username,
                 })
-                .ToListAsync();
-            List<NotificationProvider> notificationProviders = await context.NotificationProviders
+                .ToListAsync(ct);
+            List<NotificationProvider> notificationProviders = await _dbContext.NotificationProviders
                 .AsNoTracking()
                 .Include(provider => provider.CreatedByUser)
-                .ToListAsync();
+                .ToListAsync(ct);
 
             return new CreateGuardsReferenceData
             {
@@ -101,11 +110,9 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType<GuardDetailDTO>(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [HttpGet(nameof(GetGuardDetail) + "/{id}")]
-        public async Task<ActionResult<GuardDetailDTO>> GetGuardDetail(int id)
+        public async Task<ActionResult<GuardDetailDTO>> GetGuardDetail(int id, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-
-            GuardDetailDTO? guardDetail = await context.Guards
+            GuardDetailDTO? guardDetail = await _dbContext.Guards
                 .Include(guard => guard.CreatedByUser)
                 .Select(guard => new GuardDetailDTO
                 {
@@ -132,7 +139,7 @@ namespace DBGuardAPI.Controllers
                     DatabaseConnectionId = guard.DatabaseConnectionId
                 })
             .Where(guard => guard.Id == id)
-            .FirstOrDefaultAsync();
+            .FirstOrDefaultAsync(ct);
             if(guardDetail is null)
             {
                 _logger.LogWarning("A guard detail was requested for a non-existing guard {GuardId}", id);
@@ -150,14 +157,13 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType<PagedResponseDTO<GuardView>>(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [HttpGet(nameof(GetGuardsView))]
-        public async Task<ActionResult<PagedResponseDTO<GuardView>>> GetGuardsView([FromQuery] SieveModel sieveParams)
+        public async Task<ActionResult<PagedResponseDTO<GuardView>>> GetGuardsView([FromQuery] SieveModel sieveParams, CancellationToken ct)
         {
             if (sieveParams.PageSize == null || sieveParams.Page == null)
             {
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            IQueryable<GuardView> query = context.Guards
+            IQueryable<GuardView> query = _dbContext.Guards
                 .Include(g => g.DatabaseConnection)
                 .Include(g => g.CreatedByUser)
                 .Select(g => new GuardView
@@ -182,7 +188,7 @@ namespace DBGuardAPI.Controllers
                     CronSchedule = g.CronSchedule.Expression
                 })
                 .AsQueryable();
-            return await _entityViewGetter.GetPagedResponseAsync<GuardView>(sieveParams, query);
+            return await _entityViewGetter.GetPagedResponseAsync<GuardView>(sieveParams, query, ct);
         }
         /// <summary>
         /// Filters, paginates and sorts <see cref="GuardDTO"/> records.
@@ -193,14 +199,13 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType<PagedResponseDTO<GuardDTO>>(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [HttpGet(nameof(GetGuardsDTO))]
-        public async Task<ActionResult<PagedResponseDTO<GuardDTO>>> GetGuardsDTO([FromQuery] SieveModel sieveParams)
+        public async Task<ActionResult<PagedResponseDTO<GuardDTO>>> GetGuardsDTO([FromQuery] SieveModel sieveParams, CancellationToken ct)
         {
             if(sieveParams.Page is null || sieveParams.PageSize is null)
             {
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            IQueryable<GuardDTO> query = context.Guards.AsNoTracking().Include(guard => guard.CreatedByUser).Select(guard => new GuardDTO
+            IQueryable<GuardDTO> query = _dbContext.Guards.AsNoTracking().Include(guard => guard.CreatedByUser).Select(guard => new GuardDTO
             {
                 Id = guard.Id,
                 GuardName = guard.GuardName,
@@ -223,7 +228,7 @@ namespace DBGuardAPI.Controllers
                 CronSchedule = guard.CronSchedule.Expression,
                 DatabaseConnectionId = guard.DatabaseConnectionId
             }).AsQueryable();
-            return await _entityViewGetter.GetPagedResponseAsync<GuardDTO>(sieveParams, query);
+            return await _entityViewGetter.GetPagedResponseAsync<GuardDTO>(sieveParams, query, ct);
         }
         /// <summary>
         /// Filters, paginates and sorts <see cref="GuardChangeTransactionDTO"/> records.
@@ -235,14 +240,13 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
 
         [HttpGet(nameof(GetGuardChangeTransactions))]
-        public async Task<ActionResult<PagedResponseDTO<GuardChangeTransactionDTO>>> GetGuardChangeTransactions([FromQuery] SieveModel sieveParams)
+        public async Task<ActionResult<PagedResponseDTO<GuardChangeTransactionDTO>>> GetGuardChangeTransactions([FromQuery] SieveModel sieveParams, CancellationToken ct)
         {
             if (sieveParams.PageSize == null || sieveParams.Page == null)
             {
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            IQueryable<GuardChangeTransactionDTO> query = context.GuardChangeTransactions
+            IQueryable<GuardChangeTransactionDTO> query = _dbContext.GuardChangeTransactions
                 .AsNoTracking()
                 .Select(change => new GuardChangeTransactionDTO
                 {
@@ -264,7 +268,7 @@ namespace DBGuardAPI.Controllers
                     Source = change.Source
                     })
                 .AsQueryable();
-            return (await _entityViewGetter.GetPagedResponseAsync<GuardChangeTransactionDTO>(sieveParams, query));
+            return (await _entityViewGetter.GetPagedResponseAsync<GuardChangeTransactionDTO>(sieveParams, query, ct));
         }
         /// <summary>
         /// Gets a guard to edit.
@@ -276,10 +280,9 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [HttpGet(nameof(GetGuardToEdit))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult<CreateGuardDTO>> GetGuardToEdit([FromQuery] int guardId)
+        public async Task<ActionResult<CreateGuardDTO>> GetGuardToEdit([FromQuery] int guardId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            CreateGuardDTO? guardToEdit = await context.Guards.AsNoTracking()
+            CreateGuardDTO? guardToEdit = await _dbContext.Guards.AsNoTracking()
                 .Include(guard => guard.DatabaseConnection)
                 .Include(guard => guard.GuardNotifications)
                 .ThenInclude(notification => notification.NotificationProvider)
@@ -309,7 +312,7 @@ namespace DBGuardAPI.Controllers
                     Notifications = guard.GuardNotifications.Select(notification => GuardNotificationHelper.MapToCreateDTO(notification)).ToList()
                 })
                 .Where(guard => guard.Id == guardId)
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(ct);
             if(guardToEdit is null)
             {
                 return NotFound();
@@ -324,14 +327,13 @@ namespace DBGuardAPI.Controllers
         /// <returns>A list of twelve * count of <see cref="GuardState"/> records with the month, guard state, and number of guard states for that month.</returns>
         [ProducesResponseType<List<GuardChangeItemDTO>>(StatusCodes.Status200OK)]
         [HttpGet(nameof(GetMonthlyGuardChangeData))]
-        public async Task<ActionResult<List<GuardChangeItemDTO>>> GetMonthlyGuardChangeData([FromQuery] DateTime yearSelection)
+        public async Task<ActionResult<List<GuardChangeItemDTO>>> GetMonthlyGuardChangeData([FromQuery] DateTime yearSelection, CancellationToken ct)
         {
             // From reference data get year
             int year = yearSelection.Year;
 
             // Get data for year and group by state and month
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            var counts = await context.GuardChangeTransactions
+            var counts = await _dbContext.GuardChangeTransactions
                 .AsNoTracking()
                 .Where(change => change.Timestamp.Year == year)
                 .GroupBy(change => new { change.GuardState, change.Timestamp.Month })
@@ -341,7 +343,7 @@ namespace DBGuardAPI.Controllers
                     changeGroup.Key.Month,
                     Count = changeGroup.Count()
                 })
-                .ToListAsync();
+                .ToListAsync(ct);
             // Create result object by iterating months and setting 0 if it doesnt exist in group data
             List<GuardChangeItemDTO> changeItems = [];
 
@@ -366,17 +368,16 @@ namespace DBGuardAPI.Controllers
         /// <returns>The total counts in a summary object.</returns>
         [ProducesResponseType<TotalSummary>(StatusCodes.Status200OK)]
         [HttpGet(nameof(GetTotalSummary))]
-        public async Task<ActionResult<TotalSummary>> GetTotalSummary()
+        public async Task<ActionResult<TotalSummary>> GetTotalSummary(CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
             TotalSummary summary = new()
             {
-                TotalGuards = await context.Guards.CountAsync(),
-                TotalGuardChanges = await context.GuardChangeTransactions.CountAsync(),
-                TotalNotificationsSent = await context.NotificationTransactions.Where(notification => notification.Successful).CountAsync(),
-                TotalProviders = await context.NotificationProviders.CountAsync(),
-                TotalDatabaseConnections = await context.DatabaseConnections.CountAsync(),
-                TotalUsers = await context.Users.CountAsync()
+                TotalGuards = await _dbContext.Guards.CountAsync(ct),
+                TotalGuardChanges = await _dbContext.GuardChangeTransactions.CountAsync(ct),
+                TotalNotificationsSent = await _dbContext.NotificationTransactions.Where(notification => notification.Successful).CountAsync(ct),
+                TotalProviders = await _dbContext.NotificationProviders.CountAsync(ct),
+                TotalDatabaseConnections = await _dbContext.DatabaseConnections.CountAsync(ct),
+                TotalUsers = await _dbContext.Users.CountAsync(ct)
             };
             return summary;
         }
@@ -392,12 +393,11 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [Authorize(Roles = RoleNames.Admin)]
         [HttpPost(nameof(PostGuard))]
-        public async Task<ActionResult> PostGuard(CreateGuardDTO newGuard)
+        public async Task<ActionResult> PostGuard(CreateGuardDTO newGuard, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
             User user = (await _userManager.GetUserAsync(User))!;
 
-            DatabaseConnection? dbConnection = await context.DatabaseConnections.FindAsync(newGuard.DatabaseConnection.Id);
+            DatabaseConnection? dbConnection = await _dbContext.DatabaseConnections.FindAsync(newGuard.DatabaseConnection.Id, ct);
             if (dbConnection is null)
             {
                 _logger.LogError("A post guard request was received with a non-existing database connection {DBConnectionId}", newGuard.DatabaseConnection.Id);
@@ -417,9 +417,14 @@ namespace DBGuardAPI.Controllers
                 if (newGuard.ValidateGuard)
                 {
                     string connectionString = QueryHelper.BuildConnectionString(dbConnection.DatabaseEngine, dbConnection.EndPoint, dbConnection.DatabaseName, dbConnection.Username, password);
-                    DbConnection connection = QueryHelper.GetDatabaseConnection(dbConnection.DatabaseEngine, connectionString);
+                    await using DbConnection connection = QueryHelper.GetDatabaseConnection(dbConnection.DatabaseEngine, connectionString);
+                    var command = new CommandDefinition(
+                        commandText: newGuard.TriggerQuery,
+                        parameters: null,
+                        commandTimeout: _config.GetValue("GuardQueryTimeoutSeconds", 30),
+                        cancellationToken: ct);
                     // Test query and ensure it executes
-                    IDictionary<string, object> resultSet = connection.QuerySingle(newGuard.TriggerQuery);
+                    var resultSet = (IDictionary<string, object>)await connection.QuerySingleAsync(command);
                     // Ensure query contains column specified
                     if (!TriggerHelper.ColumnExistsInSet(newGuard.TriggerColumn, resultSet))
                     {
@@ -450,8 +455,8 @@ namespace DBGuardAPI.Controllers
                     CronSchedule = new CronSchedule(newGuard.CronSchedule),
                     GuardNotifications = newGuard.Notifications.Select(notification => GuardNotificationHelper.MapToEntity(notification, user.Id)).ToList()
                 };
-                await context.Guards.AddAsync(guard);
-                await context.SaveChangesAsync();
+                await _dbContext.Guards.AddAsync(guard);
+                await _dbContext.SaveChangesAsync(ct);
                 _guardScheduler.Sync(guard);
                 _logger.LogInformation("A new guard was created {GuardId}", guard.Id);
                 foreach(var notification in guard.GuardNotifications)
@@ -479,16 +484,15 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType<GuardState>(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [HttpPost(nameof(RunGuardManually))]
-        public async Task<ActionResult<GuardState>> RunGuardManually([FromQuery] int guardId)
+        public async Task<ActionResult<GuardState>> RunGuardManually([FromQuery] int guardId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            if(!(await context.Guards.AnyAsync(guard => guard.Id == guardId)))
+            if(!(await _dbContext.Guards.AnyAsync(guard => guard.Id == guardId, ct)))
             {
                 _logger.LogError("A manual guard run was attempted for an invalid guard id {GuardId}", guardId);
                 return NotFound();
             }
             await _guardProcessor.ProcessGuardAsync(guardId, GuardSource.Manual);
-            Guard guardAfterProcessing = (await context.Guards.FindAsync(guardId))!;
+            Guard guardAfterProcessing = (await _dbContext.Guards.FindAsync(guardId, ct))!;
             return guardAfterProcessing.GuardState;
         }
         /// <summary>
@@ -502,20 +506,19 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [Authorize(Roles = RoleNames.Admin)]
         [HttpPut(nameof(PutGuard))]
-        public async Task<ActionResult> PutGuard(CreateGuardDTO guardEdits)
+        public async Task<ActionResult> PutGuard(CreateGuardDTO guardEdits, CancellationToken ct)
         {
             if(guardEdits.Id is null)
             {
                 _logger.LogError("A guard edit was attempted with no guardId");
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
             User user = (await _userManager.GetUserAsync(User))!;
             // Update guard properties
-            Guard? guard = await context.Guards
+            Guard? guard = await _dbContext.Guards
                 .Where(guard => guard.Id == guardEdits.Id)
                 .Include(guard => guard.GuardNotifications)
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(ct);
             if(guard is null)
             {
                 _logger.LogError("A guard edit was attempted with non-existing guard id {GuardId}", guardEdits.Id);
@@ -525,7 +528,7 @@ namespace DBGuardAPI.Controllers
             {
                 return BadRequest();
             }
-            DatabaseConnection? dbConnection = await context.DatabaseConnections.FindAsync(guardEdits.DatabaseConnection.Id);
+            DatabaseConnection? dbConnection = await _dbContext.DatabaseConnections.FindAsync(guardEdits.DatabaseConnection.Id, ct);
             if(dbConnection is null)
             {
                 return NotFound();
@@ -540,9 +543,15 @@ namespace DBGuardAPI.Controllers
                         password = _credentialProtector.Decrypt(dbConnection.Password);
                     }
                     string connectionString = QueryHelper.BuildConnectionString(dbConnection.DatabaseEngine, dbConnection.EndPoint, dbConnection.DatabaseName, dbConnection.Username, password);
-                    DbConnection connection = QueryHelper.GetDatabaseConnection(dbConnection.DatabaseEngine, connectionString);
+                    await using DbConnection connection = QueryHelper.GetDatabaseConnection(dbConnection.DatabaseEngine, connectionString);
                     // Test query and ensure it executes
-                    IDictionary<string, object> resultSet = connection.QuerySingle(guardEdits.TriggerQuery);
+                    var command = new CommandDefinition(
+                        commandText: guardEdits.TriggerQuery,
+                        parameters: null,
+                        commandTimeout: _config.GetValue("GuardQueryTimeoutSeconds", 30),
+                        cancellationToken: ct);
+
+                    var resultSet = (IDictionary<string, object>)await connection.QuerySingleAsync(command);
                     // Ensure query contains column specified
                     if (!TriggerHelper.ColumnExistsInSet(guardEdits.TriggerColumn, resultSet))
                     {
@@ -578,7 +587,7 @@ namespace DBGuardAPI.Controllers
             List<GuardNotification> notificationToRemove = guard.GuardNotifications
                 .Where(notification =>  !guardEdits.Notifications.Where(editedNotification => editedNotification.Id is not null).Select(editedNotification => editedNotification.Id).Contains(notification.Id))
                 .ToList();
-            context.GuardNotifications.RemoveRange(notificationToRemove);
+            _dbContext.GuardNotifications.RemoveRange(notificationToRemove);
 
             // Add new notifications
             List<GuardNotification> newNotifications = guardEdits.Notifications.Where(notification => notification.Id is null).Select(n => GuardNotificationHelper.MapToEntity(n, user.Id)).ToList();
@@ -595,7 +604,7 @@ namespace DBGuardAPI.Controllers
                 GuardNotificationHelper.EditNotificationValues(notificationToEdit, editedNotification);
                 notificationToEdit.LastEdited = DateTime.UtcNow;
             }
-            await context.SaveChangesAsync();
+            await _dbContext.SaveChangesAsync(ct);
             _guardScheduler.Sync(guard);
             _logger.LogInformation("A guard was edited {GuardId}", guard.Id);
             foreach(GuardNotification newNotification in newNotifications)
@@ -627,18 +636,20 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [Authorize(Roles = RoleNames.Admin)]
         [HttpDelete(nameof(DeleteGuard))]
-        public async Task<ActionResult> DeleteGuard([FromQuery] int guardId)
+        public async Task<ActionResult> DeleteGuard([FromQuery] int guardId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            Guard? guardToDelete = await context.Guards.FindAsync(guardId);
+            Guard? guardToDelete = await _dbContext.Guards.FindAsync(guardId, ct);
             if(guardToDelete is null)
             {
                 _logger.LogError("A guard deletion was attempted on a non-existing guard {GuardId}", guardId);
                 return NotFound();
             }
-            List<int> notificationsRemoved = await context.GuardNotifications.AsNoTracking().Where(noti => noti.GuardId == guardToDelete.Id).Select(noti => noti.Id).ToListAsync();
-            context.Guards.Remove(guardToDelete);
-            await context.SaveChangesAsync();
+            List<int> notificationsRemoved = await _dbContext.GuardNotifications.AsNoTracking()
+                .Where(noti => noti.GuardId == guardToDelete.Id)
+                .Select(noti => noti.Id)
+                .ToListAsync(ct);
+            _dbContext.Guards.Remove(guardToDelete);
+            await _dbContext.SaveChangesAsync(ct);
             _guardScheduler.Remove(guardId);
             _logger.LogInformation("Deleted a guard {GuardId}", guardId);
             foreach(int id in notificationsRemoved)

@@ -27,15 +27,15 @@ namespace DBGuardAPI.Controllers
     [Authorize]
     public class NotificationProvidersController: ControllerBase
     {
-        private readonly IDbContextFactory<ApplicationDbContext> _dbContextFactory;
+        private readonly ApplicationDbContext _dbContext;
         private readonly CredentialProtector _credentialProtector;
         private readonly UserManager<User> _userManager;
         private readonly ILogger<NotificationProvidersController> _logger;
         private readonly EntityViewGetter _entityViewGetter;
         private readonly INotificationService _notificationService;
-        public NotificationProvidersController(IDbContextFactory<ApplicationDbContext> dbContextFactory, CredentialProtector credentialProtector, ILogger<NotificationProvidersController> logger, UserManager<User> userManager, EntityViewGetter entityViewGetter, INotificationService notificationService)
+        public NotificationProvidersController(ApplicationDbContext dbContext, CredentialProtector credentialProtector, ILogger<NotificationProvidersController> logger, UserManager<User> userManager, EntityViewGetter entityViewGetter, INotificationService notificationService)
         {
-            _dbContextFactory = dbContextFactory;
+            _dbContext = dbContext;
             _credentialProtector = credentialProtector;
             _logger = logger;
             _userManager = userManager;
@@ -51,15 +51,14 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType<NotificationProviderDTO>(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [HttpGet(nameof(GetNotificationProviderDetail))]
-        public async Task<ActionResult<NotificationProviderDTO>> GetNotificationProviderDetail([FromQuery] int id)
+        public async Task<ActionResult<NotificationProviderDTO>> GetNotificationProviderDetail([FromQuery] int id, CancellationToken ct)
         {
 
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            NotificationProvider? provider = await context.NotificationProviders
+            NotificationProvider? provider = await _dbContext.NotificationProviders
                 .AsNoTracking()
                 .Where(provider => provider.Id == id)
                 .Include(provider => provider.CreatedByUser)
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(ct);
             User user = (await _userManager.GetUserAsync(User))!;
             if(provider is null)
             {
@@ -103,14 +102,14 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType<PagedResponseDTO<NotificationProviderDTO>>(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [HttpGet(nameof(GetNotificationProviders))]
-        public async Task<ActionResult<PagedResponseDTO<NotificationProviderDTO>>> GetNotificationProviders([FromQuery] SieveModel sieveParams)
+        public async Task<ActionResult<PagedResponseDTO<NotificationProviderDTO>>> GetNotificationProviders([FromQuery] SieveModel sieveParams, CancellationToken ct)
         {
             if(sieveParams.Page is null || sieveParams.PageSize is null)
             {
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            IQueryable<NotificationProviderDTO> query = context.NotificationProviders.AsNoTracking()
+
+            IQueryable<NotificationProviderDTO> query = _dbContext.NotificationProviders.AsNoTracking()
                 .Include(provider => provider.CreatedByUser)
                 .Select(provider => new NotificationProviderDTO
                 {
@@ -121,7 +120,7 @@ namespace DBGuardAPI.Controllers
                     CreatedByUserId = provider.CreatedByUserId,
                     CreatedByUsername = provider.CreatedByUser!.UserName!
                 }).AsQueryable();
-            return await _entityViewGetter.GetPagedResponseAsync(sieveParams, query);
+            return await _entityViewGetter.GetPagedResponseAsync(sieveParams, query, ct);
         }
         /// <summary>
         /// Gets a notification provider to edit.
@@ -135,10 +134,9 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status409Conflict)]
         [HttpGet(nameof(GetProviderToEdit))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult<CreateNotificationProviderDTO>> GetProviderToEdit([FromQuery] int providerId)
+        public async Task<ActionResult<CreateNotificationProviderDTO>> GetProviderToEdit([FromQuery] int providerId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            NotificationProvider? provider = await context.NotificationProviders.FindAsync(providerId);
+            NotificationProvider? provider = await _dbContext.NotificationProviders.FindAsync(providerId, ct);
             if(provider is null)
             {
                 _logger.LogWarning("A get provider to edit request was made on an invalid provider id {ProviderId}", providerId);
@@ -175,9 +173,8 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status502BadGateway)]
         [Authorize(Roles = RoleNames.Admin)]
         [HttpPost(nameof(PostNotificationProvider))]
-        public async Task<ActionResult<NotificationProviderDTO>> PostNotificationProvider(CreateNotificationProviderDTO newProvider)
+        public async Task<ActionResult<NotificationProviderDTO>> PostNotificationProvider(CreateNotificationProviderDTO newProvider, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
             User user = (await _userManager.GetUserAsync(User))!;
             NotificationProvider provider;
             if (newProvider.VerifyProvider)
@@ -187,7 +184,7 @@ namespace DBGuardAPI.Controllers
                     switch (newProvider)
                     {
                         case CreateEmailNotificationProviderDTO emailNotificationProviderDTO:
-                            await _notificationService.TestEmailProviderAsync(emailNotificationProviderDTO.SMTPServer, emailNotificationProviderDTO.Port, emailNotificationProviderDTO.Username, emailNotificationProviderDTO.Password);
+                            await _notificationService.TestEmailProviderAsync(emailNotificationProviderDTO.SMTPServer, emailNotificationProviderDTO.Port, emailNotificationProviderDTO.Username, emailNotificationProviderDTO.Password, ct);
                             break;
                     }
                 }
@@ -217,10 +214,10 @@ namespace DBGuardAPI.Controllers
                 default:
                     return BadRequest(new { Message = $"Provider of type {newProvider.ProviderType} is not supported" });
             }
-            await context.AddAsync(provider);
-            await context.SaveChangesAsync();
+            await _dbContext.AddAsync(provider);
+            await _dbContext.SaveChangesAsync(ct);
             _logger.LogInformation("A notification provider was created {ProviderId}", newProvider.Id);
-            NotificationProvider providerToReturn = (await context.NotificationProviders.AsNoTracking().Where(existingProvider => provider.Id == existingProvider.Id).Include(existingProvider => existingProvider.CreatedByUser).FirstOrDefaultAsync())!;
+            NotificationProvider providerToReturn = (await _dbContext.NotificationProviders.AsNoTracking().Where(existingProvider => provider.Id == existingProvider.Id).Include(existingProvider => existingProvider.CreatedByUser).FirstOrDefaultAsync(ct))!;
             return NotificationProviderHelper.MapToDTO(providerToReturn); // We dont return the CreatedAction object since it was not working with Json mapping.
         }
 
@@ -233,12 +230,11 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(StatusCodes.Status502BadGateway)]
         [HttpPost(nameof(TestNotificationProvider))]
-        public async  Task<ActionResult> TestNotificationProvider([FromQuery] int providerId)
+        public async  Task<ActionResult> TestNotificationProvider([FromQuery] int providerId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            NotificationProvider? provider = await context.NotificationProviders
+            NotificationProvider? provider = await _dbContext.NotificationProviders
                 .Where(provider => provider.Id == providerId)
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(ct);
             if(provider is null)
             {
                 _logger.LogError("A provider test was attempted on a non-existing provider id {ProviderId}", providerId);
@@ -250,7 +246,7 @@ namespace DBGuardAPI.Controllers
                 {
                     case EmailProvider emailProvider:
                         string password = _credentialProtector.Decrypt(emailProvider.Password);
-                        await _notificationService.TestEmailProviderAsync(emailProvider.SMTPServer, emailProvider.Port, emailProvider.Username, password);
+                        await _notificationService.TestEmailProviderAsync(emailProvider.SMTPServer, emailProvider.Port, emailProvider.Username, password, ct);
                         break;
                 }
                 return Ok();
@@ -277,15 +273,14 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status502BadGateway)]
         [Authorize(Roles = RoleNames.Admin)]
         [HttpPut(nameof(PutNotificationProvider))]
-        public async Task<ActionResult<NotificationProviderDTO>> PutNotificationProvider(CreateNotificationProviderDTO updatedProvider)
+        public async Task<ActionResult<NotificationProviderDTO>> PutNotificationProvider(CreateNotificationProviderDTO updatedProvider, CancellationToken ct)
         {
             if(updatedProvider.Id is null)
             {
                 _logger.LogError("A notification provider edit was attempted without providing a provider id");
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            NotificationProvider? providerToEdit = await context.NotificationProviders.FindAsync(updatedProvider.Id);
+            NotificationProvider? providerToEdit = await _dbContext.NotificationProviders.FindAsync(updatedProvider.Id, ct);
             if(providerToEdit is null)
             {
                 _logger.LogWarning("A notification provider edit was attempted with an invalid provider id {ProviderId}", updatedProvider.Id);
@@ -302,7 +297,7 @@ namespace DBGuardAPI.Controllers
                     switch (updatedProvider)
                     {
                         case CreateEmailNotificationProviderDTO emailProvider:
-                            await _notificationService.TestEmailProviderAsync(emailProvider.SMTPServer, emailProvider.Port, emailProvider.Username, emailProvider.Password);
+                            await _notificationService.TestEmailProviderAsync(emailProvider.SMTPServer, emailProvider.Port, emailProvider.Username, emailProvider.Password, ct);
                             break;
                     }
                 }
@@ -329,9 +324,9 @@ namespace DBGuardAPI.Controllers
                     return BadRequest();
             }
 
-            await context.SaveChangesAsync();
+            await _dbContext.SaveChangesAsync(ct);
             _logger.LogInformation("A notification provider was edited {ProviderId}", updatedProvider.Id);
-            NotificationProvider providerDTO = (await context.NotificationProviders.Where(provider => provider.Id == updatedProvider.Id).Include(provider => provider.CreatedByUser).FirstOrDefaultAsync())!;
+            NotificationProvider providerDTO = (await _dbContext.NotificationProviders.Where(provider => provider.Id == updatedProvider.Id).Include(provider => provider.CreatedByUser).FirstOrDefaultAsync(ct))!;
             return NotificationProviderHelper.MapToDTO(providerDTO);
         }
 
@@ -349,11 +344,10 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status409Conflict)]
         [HttpDelete(nameof(DeleteProvider))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult> DeleteProvider([FromQuery] int providerId)
+        public async Task<ActionResult> DeleteProvider([FromQuery] int providerId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
             // Ensure provider exists
-            NotificationProvider? providerToDel = await context.NotificationProviders.FindAsync(providerId);
+            NotificationProvider? providerToDel = await _dbContext.NotificationProviders.FindAsync(providerId, ct);
             if(providerToDel is null)
             {
                 _logger.LogError("A provider deleting was attempted on a non-existing provider {ProviderId}", providerId);
@@ -364,12 +358,12 @@ namespace DBGuardAPI.Controllers
                 return Conflict(new { Message = "System made providers cannot be deleted"});
             }
             // Ensure no notifications are using this provider
-            if(await context.GuardNotifications.AnyAsync(notification => notification.NotificationProviderId == providerId))
+            if(await _dbContext.GuardNotifications.AnyAsync(notification => notification.NotificationProviderId == providerId, ct))
             {
                 return Conflict(new { Message = "There are guards using this provider. Please first update or delete those notifications" });
             }
-            context.NotificationProviders.Remove(providerToDel);
-            await context.SaveChangesAsync();
+            _dbContext.NotificationProviders.Remove(providerToDel);
+            await _dbContext.SaveChangesAsync(ct);
             _logger.LogInformation("A notification provider was deleted {ProviderId}", providerId);
             return NoContent();
         }

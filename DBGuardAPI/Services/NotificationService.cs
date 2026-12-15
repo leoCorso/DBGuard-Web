@@ -18,9 +18,9 @@ namespace DBGuardAPI.Services
 {
     public interface INotificationService
     {
-        Task ProcessNotification(int notificationId, int guardId, int guardChangeId);
-        Task TestEmailProviderAsync(string server, int port, string username, string password);
-        Task TestNotificationAsync(GuardNotification notification);
+        Task ProcessNotification(int notificationId, int guardId, int guardChangeId, CancellationToken ct);
+        Task TestEmailProviderAsync(string server, int port, string username, string password, CancellationToken ct);
+        Task TestNotificationAsync(GuardNotification notification, CancellationToken ct);
     }
     public class NotificationService: INotificationService
     {
@@ -28,33 +28,39 @@ namespace DBGuardAPI.Services
         private readonly ILogger<NotificationService> _logger;
         private readonly CredentialProtector _credentialProtector;
         private readonly IHttpClientFactory _httpClientFactory;
-        public NotificationService(ApplicationDbContext dbContext, ILogger<NotificationService> logger, CredentialProtector credentialProtector, IHttpClientFactory httpClientFactory)
+        private readonly IConfiguration _config;
+        public NotificationService(ApplicationDbContext dbContext, 
+            ILogger<NotificationService> logger, 
+            CredentialProtector credentialProtector, 
+            IHttpClientFactory httpClientFactory,
+            IConfiguration config)
         {
             _dbContext = dbContext;
             _logger = logger;
             _credentialProtector = credentialProtector;
             _httpClientFactory = httpClientFactory;
+            _config = config;
         }
-        public async Task ProcessNotification(int notificationId, int guardId, int guardChangeId)
+        public async Task ProcessNotification(int notificationId, int guardId, int guardChangeId, CancellationToken ct)
         {
-            Guard? guard = await _dbContext.Guards.FindAsync(guardId);
+            Guard? guard = await _dbContext.Guards.FindAsync(guardId, ct);
             if(guard is null || !guard.IsActive)
             {
                 return;
             }
-            GuardNotification? notification = await _dbContext.GuardNotifications.FindAsync(notificationId);
+            GuardNotification? notification = await _dbContext.GuardNotifications.FindAsync(notificationId, ct);
             if(notification is null)
             {
                 _logger.LogWarning("Expected notification {NotificationId} was not found for the guard {GuardId}", notificationId, guardId);
                 return;
             }
-            GuardChangeTransaction? guardChange = await _dbContext.GuardChangeTransactions.FindAsync(guardChangeId);
+            GuardChangeTransaction? guardChange = await _dbContext.GuardChangeTransactions.FindAsync(guardChangeId, ct);
             if(guardChange is null)
             {
                 _logger.LogWarning("Expected guard change {GuardChangeId} was not found for Guard {GuardId}", guardChangeId, guardId);
                 return;
             }
-            DatabaseConnection? guardDbConnection = await _dbContext.DatabaseConnections.FindAsync(guard.DatabaseConnectionId);
+            DatabaseConnection? guardDbConnection = await _dbContext.DatabaseConnections.FindAsync(guard.DatabaseConnectionId, ct);
             if(guardDbConnection is null)
             {
                 _logger.LogWarning("Could not find the guard {GuardId} database connection {DatabaseConnectionId}", guardId, guard.DatabaseConnectionId);
@@ -63,20 +69,20 @@ namespace DBGuardAPI.Services
             switch(notification)
             {
                 case EmailNotification emailNotification:
-                    await SendEmailNotification(emailNotification, guard, guardDbConnection, guardChange);
+                    await SendEmailNotification(emailNotification, guard, guardDbConnection, guardChange, ct);
                     break;
                 case HTTPNotification httpNotification:
-                    await SendHttpNotification(httpNotification, guard, guardDbConnection, guardChange);
+                    await SendHttpNotification(httpNotification, guard, guardDbConnection, guardChange, ct);
                     break;
                 default:
                     throw new NotImplementedException();
             }
             await _dbContext.SaveChangesAsync();
         }
-        private async Task SendEmailNotification(EmailNotification notification, Guard guard, DatabaseConnection guardDbConnection, GuardChangeTransaction guardChange)
+        private async Task SendEmailNotification(EmailNotification notification, Guard guard, DatabaseConnection guardDbConnection, GuardChangeTransaction guardChange, CancellationToken ct)
         {
 
-            NotificationProvider? provider = await _dbContext.NotificationProviders.FindAsync(notification.NotificationProviderId);
+            NotificationProvider? provider = await _dbContext.NotificationProviders.FindAsync(notification.NotificationProviderId, ct);
             if(provider is null)
             {
                 _logger.LogError("A notification was processed that had a non-existing notification provider {NotificationId} {ProviderId}", notification.Id, notification.NotificationProviderId);
@@ -269,11 +275,11 @@ $$"""
             };
             try
             {
-                SmtpClient smtp = new();
+                using SmtpClient smtp = new();
                 string decryptedPassword = _credentialProtector.Decrypt(emailProvider.Password);
-                await smtp.ConnectAsync(emailProvider.SMTPServer, emailProvider.Port, false);
-                await smtp.AuthenticateAsync(emailProvider.Username, decryptedPassword);
-                await smtp.SendAsync(email);
+                await smtp.ConnectAsync(emailProvider.SMTPServer, emailProvider.Port, MailKit.Security.SecureSocketOptions.Auto, ct);
+                await smtp.AuthenticateAsync(emailProvider.Username, decryptedPassword, ct);
+                await smtp.SendAsync(email, ct);
                 await smtp.DisconnectAsync(true);
                 emailTransaction.Successful = true;
                 _logger.LogInformation("An email notification was sent {NotificationId}", notification.Id);
@@ -291,29 +297,29 @@ $$"""
             }
         }
     
-        public async Task TestEmailProviderAsync(string server, int port, string username, string password)
+        public async Task TestEmailProviderAsync(string server, int port, string username, string password, CancellationToken ct)
         {
-            SmtpClient smtp = new();
-            await smtp.ConnectAsync(server, port, false);
-            await smtp.AuthenticateAsync(username, password);
+            using SmtpClient smtp = new();
+            await smtp.ConnectAsync(server, port, MailKit.Security.SecureSocketOptions.Auto, ct);
+            await smtp.AuthenticateAsync(username, password, ct);
             await smtp.DisconnectAsync(true);
             _logger.LogInformation("Test email notification provider {Host} {Port} {Username}", server, port, username);
         }
-        public async Task TestNotificationAsync(GuardNotification notification)
+        public async Task TestNotificationAsync(GuardNotification notification, CancellationToken ct)
         {
             switch (notification)
             {
                 case EmailNotification emailNotification when emailNotification.NotificationProvider is EmailProvider emailProvider:
-                    await TestEmailNotification(emailNotification, emailProvider);
+                    await TestEmailNotification(emailNotification, emailProvider, ct);
                     break;
                 case HTTPNotification httpNotification when httpNotification.NotificationProvider is HTTPProvider httpProvider:
-                    await TestHttpNotification(httpNotification, httpProvider);
+                    await TestHttpNotification(httpNotification, httpProvider, ct);
                     break;
                 default:
                     throw new NotSupportedException();
             }
         }
-        private async Task TestEmailNotification(EmailNotification emailNotification, EmailProvider emailProvider)
+        private async Task TestEmailNotification(EmailNotification emailNotification, EmailProvider emailProvider, CancellationToken ct)
         {
             MimeMessage email = new();
             email.From.Add(new MailboxAddress("DBGuard", emailProvider.SenderEmail));
@@ -460,29 +466,31 @@ $$"""
 """
             };
             email.Body = bodyBuilder.ToMessageBody();
-            SmtpClient smtp = new();
+            using SmtpClient smtp = new();
+            smtp.Timeout = (1000 * _config.GetValue("NotificationTimeoutSeconds", 120));
             string decryptedPassword = _credentialProtector.Decrypt(emailProvider.Password);
-            await smtp.ConnectAsync(emailProvider.SMTPServer, emailProvider.Port, false);
-            await smtp.AuthenticateAsync(emailProvider.Username, decryptedPassword);
-            await smtp.SendAsync(email);
+            await smtp.ConnectAsync(emailProvider.SMTPServer, emailProvider.Port, MailKit.Security.SecureSocketOptions.Auto, ct);
+            await smtp.AuthenticateAsync(emailProvider.Username, decryptedPassword, ct);
+            await smtp.SendAsync(email, ct);
             await smtp.DisconnectAsync(true);
             _logger.LogInformation("An email notification was tested {NotificationId}", emailNotification.Id);
         }
-        private async Task TestHttpNotification(HTTPNotification httpNotification, HTTPProvider httpProvider)
+        private async Task TestHttpNotification(HTTPNotification httpNotification, HTTPProvider httpProvider, CancellationToken ct)
         {
      
-            Guard? guard = await _dbContext.Guards.FindAsync(httpNotification.GuardId);
+            Guard? guard = await _dbContext.Guards.FindAsync(httpNotification.GuardId, ct);
             if(guard is null)
             {
                 throw new ArgumentException("Could not find guard for notification");
             }
             using HttpClient client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(_config.GetValue("NotificationTimeoutSeconds", 120));
             // Build URL with query parameters
             string url = BuildUrlWithQueryParams(httpNotification.URL, httpNotification.QueryParameters);
             HttpRequestMessage request = new()
             {
                 Method = ResolveHttpMethod(httpNotification.HttpMethod),
-                RequestUri = new Uri(url)
+                RequestUri = new Uri(url),
             };
             // Add headers
             foreach (var header in httpNotification.RequestHeaders)
@@ -498,10 +506,10 @@ $$"""
                 string bodyData = httpNotification.BodyData;
                 request.Content = BuildHttpBody(httpNotification.BodyType.Value, bodyData);
             }
-            var response = await client.SendAsync(request);
+            var response = await client.SendAsync(request, ct);
 
         }
-        private async Task SendHttpNotification(HTTPNotification notification, Guard guard, DatabaseConnection guardDbConnection, GuardChangeTransaction guardChange)
+        private async Task SendHttpNotification(HTTPNotification notification, Guard guard, DatabaseConnection guardDbConnection, GuardChangeTransaction guardChange, CancellationToken ct)
         {
             var notificationTransactionBuilder = new HTTPNotificationTransaction
             {
@@ -519,6 +527,7 @@ $$"""
             try
             {
                 using HttpClient client = _httpClientFactory.CreateClient();
+                client.Timeout = TimeSpan.FromSeconds(_config.GetValue("NotificationTimeoutSeconds", 120));
                 // Build URL with query parameters
                 string url = BuildUrlWithQueryParams(notification.URL, notification.QueryParameters);
                 HttpRequestMessage request = new()
@@ -540,7 +549,7 @@ $$"""
                     string bodyData = ResolveHttpPlaceholders(notification.BodyData, guard, guardDbConnection, guardChange);
                     request.Content = BuildHttpBody(notification.BodyType.Value, bodyData);
                 }
-                var response = await client.SendAsync(request);
+                var response = await client.SendAsync(request, ct);
 
                 // Create transaction
                 notificationTransactionBuilder.Successful = response.IsSuccessStatusCode;

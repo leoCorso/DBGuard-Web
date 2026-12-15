@@ -1,5 +1,4 @@
 using System.Text;
-using DBGuardAPI.Data.Configs;
 using DBGuardAPI.Data.Models;
 using DBGuardAPI.Helpers;
 using DBGuardAPI.Helpers.CustomFilters;
@@ -43,6 +42,7 @@ builder.Host.UseSerilog((ctx, lc) =>
     }
     lc.WriteTo.Console();
 });
+
 
 var dataSourceBuilder = new NpgsqlDataSourceBuilder(builder.Configuration.GetConnectionString("DefaultConnection"));
 dataSourceBuilder.EnableDynamicJson();
@@ -112,11 +112,8 @@ string[] origins = [];
 if (builder.Environment.IsProduction())
 {
     origins = builder.Configuration["Cors:Allowed-Origins"]!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)!;
-}
-builder.Services.AddOptions<BackgroundScheduler>()
-    .Bind(builder.Configuration.GetSection("JobScheduler"))
-    .ValidateOnStart();
 
+}
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("Dev", builder =>
@@ -148,9 +145,7 @@ builder.Services.AddHangfire(options =>
 });
 builder.Services.AddHangfireServer(options =>
 {
-    var schedulerConfig = new BackgroundScheduler();
-    builder.Configuration.GetRequiredSection("BackgroundScheduler").Bind(schedulerConfig);
-    options.WorkerCount = schedulerConfig.WorkerCount;
+    options.WorkerCount = builder.Configuration.GetValue("GuardMonitorWorkerCount", 5);
 });
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();

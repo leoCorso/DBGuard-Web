@@ -39,6 +39,7 @@
   </ItemGroup>
 
   <ItemGroup>
+	  <Folder Include="Data\Configs\" />
 	  <Folder Include="Data\Migrations\" />
 	  <Folder Include="wwwroot\apps\client\" />
   </ItemGroup>

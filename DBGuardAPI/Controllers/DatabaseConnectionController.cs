@@ -24,14 +24,14 @@ namespace DBGuardAPI.Controllers
     [Authorize]
     public class DatabaseConnectionController: ControllerBase
     {
-        private readonly IDbContextFactory<ApplicationDbContext> _dbContextFactory;
+        private readonly ApplicationDbContext _dbContext;
         private readonly ILogger<DatabaseConnectionController> _logger;
         private readonly CredentialProtector _credentialProtector;
         private readonly UserManager<User> _userManager;
         private readonly EntityViewGetter _entityViewGetter;
-        public DatabaseConnectionController(IDbContextFactory<ApplicationDbContext> dbContextFactory, ILogger<DatabaseConnectionController> logger, CredentialProtector credentialProtector, UserManager<User> userManager, EntityViewGetter entityViewGetter)
+        public DatabaseConnectionController(ApplicationDbContext dbContext, ILogger<DatabaseConnectionController> logger, CredentialProtector credentialProtector, UserManager<User> userManager, EntityViewGetter entityViewGetter)
         {
-            _dbContextFactory = dbContextFactory;
+            _dbContext = dbContext;
             _logger = logger;
             _credentialProtector = credentialProtector;
             _userManager = userManager;
@@ -49,10 +49,9 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType<DatabaseConnectionDTO>(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [HttpGet(nameof(GetDatabaseConnectionDetail))]
-        public async Task<ActionResult<DatabaseConnectionDTO>> GetDatabaseConnectionDetail([FromQuery] int databaseConnectionId)
+        public async Task<ActionResult<DatabaseConnectionDTO>> GetDatabaseConnectionDetail([FromQuery] int databaseConnectionId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            DatabaseConnectionDTO? databaseConnection = await context.DatabaseConnections
+            DatabaseConnectionDTO? databaseConnection = await _dbContext.DatabaseConnections
                 .AsNoTracking()
                 .Where(dc => dc.Id == databaseConnectionId)
                 .Include(dc => dc.CreatedByUser)
@@ -69,7 +68,7 @@ namespace DBGuardAPI.Controllers
                     CreateDate = dc.CreateDate,
                     LastEdited = dc.LastEditedDate
                 })
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(ct);
             if(databaseConnection is null)
             {
                 return NotFound(new { Message = $"No database connection exists for database id {databaseConnectionId}"});
@@ -85,14 +84,13 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType<PagedResponseDTO<DatabaseConnectionDTO>>(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [HttpGet(nameof(GetPagedDatabaseConnections))]
-        public async Task<ActionResult<PagedResponseDTO<DatabaseConnectionDTO>>> GetPagedDatabaseConnections([FromQuery] SieveModel sieveParams)
+        public async Task<ActionResult<PagedResponseDTO<DatabaseConnectionDTO>>> GetPagedDatabaseConnections([FromQuery] SieveModel sieveParams, CancellationToken ct)
         {
             if(sieveParams.PageSize is null || sieveParams.Page is null)
             {
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            IQueryable<DatabaseConnectionDTO> query = context.DatabaseConnections.AsNoTracking()
+            IQueryable<DatabaseConnectionDTO> query = _dbContext.DatabaseConnections.AsNoTracking()
                 .Include(connection => connection.CreatedByUser)
                 .Select(connection => new DatabaseConnectionDTO
             {
@@ -106,7 +104,7 @@ namespace DBGuardAPI.Controllers
                 CreateDate = connection.CreateDate,
                 LastEdited = connection.LastEditedDate
                 }).AsQueryable();
-            return await _entityViewGetter.GetPagedResponseAsync(sieveParams, query);
+            return await _entityViewGetter.GetPagedResponseAsync(sieveParams, query, ct);
         }
         /// <summary>
         /// Gets a database connection to edit.
@@ -117,10 +115,9 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [HttpGet(nameof(GetDatabaseConnectionToEdit))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult<CreateDatabaseConnectionDTO>> GetDatabaseConnectionToEdit([FromQuery] int connectionId)
+        public async Task<ActionResult<CreateDatabaseConnectionDTO>> GetDatabaseConnectionToEdit([FromQuery] int connectionId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            CreateDatabaseConnectionDTO? dbToEdit = await context.DatabaseConnections
+            CreateDatabaseConnectionDTO? dbToEdit = await _dbContext.DatabaseConnections
                 .Where(conn => conn.Id == connectionId)
                 .Select(conn => new CreateDatabaseConnectionDTO
                 {
@@ -131,7 +128,7 @@ namespace DBGuardAPI.Controllers
                     Username = conn.Username,
                     Password = conn.Password != null ? _credentialProtector.Decrypt(conn.Password) : null
                 })
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(ct);
             if(dbToEdit is null)
             {
                 _logger.LogWarning("A database connection was requested for editing that does not exist {DatabaseConnectionId}", connectionId);
@@ -158,12 +155,15 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status409Conflict)]
         [ProducesResponseType(StatusCodes.Status502BadGateway)]
 
-        public async Task<ActionResult> PostDatabaseConnection(CreateDatabaseConnectionDTO newConnection)
+        public async Task<ActionResult> PostDatabaseConnection(CreateDatabaseConnectionDTO newConnection, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
             User user = (await _userManager.GetUserAsync(User))!;
 
-            if ((await context.DatabaseConnections.AsNoTracking().AnyAsync(conn => conn.DatabaseEngine == newConnection.DatabaseEngine && conn.DatabaseName == newConnection.DatabaseName && newConnection.Username == conn.Username)))
+            if ((await _dbContext.DatabaseConnections
+                .AsNoTracking()
+                .AnyAsync(conn => conn.DatabaseEngine == newConnection.DatabaseEngine 
+                && conn.DatabaseName == newConnection.DatabaseName 
+                && newConnection.Username == conn.Username, ct)))
             {
                 return Conflict(new { Message = "This database connection already exists" });
             }
@@ -204,8 +204,8 @@ namespace DBGuardAPI.Controllers
                 Password = newConnection.Password is not null ? _credentialProtector.Encrypt(newConnection.Password) : null,
                 CreatedByUserId = user.Id
             };
-            await context.DatabaseConnections.AddAsync(newConnObject);
-            await context.SaveChangesAsync();
+            await _dbContext.DatabaseConnections.AddAsync(newConnObject);
+            await _dbContext.SaveChangesAsync(ct);
             _logger.LogInformation("A database connection was created {ConnectionId}", newConnObject.Id);
             return CreatedAtAction(nameof(GetDatabaseConnectionDetail), new { id = newConnObject.Id }, new SimpleDatabaseConnectionDTO
             {
@@ -230,10 +230,11 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(StatusCodes.Status502BadGateway)]
         [HttpPost(nameof(TestDatabaseConnection))]
-        public async Task<ActionResult> TestDatabaseConnection([FromQuery] int connectionId)
+        public async Task<ActionResult> TestDatabaseConnection([FromQuery] int connectionId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            DatabaseConnection? connection = await context.DatabaseConnections.FindAsync(connectionId);
+            DatabaseConnection? connection = await _dbContext.DatabaseConnections
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == connectionId, ct);
             if(connection is null)
             {
                 _logger.LogWarning("A database connection test was tried on a non-existing database {ConnectionId}", connectionId);
@@ -269,22 +270,21 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status502BadGateway)]
         [HttpPut(nameof(PutDatabaseConnection))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult<CreateDatabaseConnectionDTO>> PutDatabaseConnection(CreateDatabaseConnectionDTO updatedConnection)
+        public async Task<ActionResult<CreateDatabaseConnectionDTO>> PutDatabaseConnection(CreateDatabaseConnectionDTO updatedConnection, CancellationToken ct)
         {
             if (updatedConnection.Id is null)
             {
                 _logger.LogError("A database connection put request was received with no connection id");
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            DatabaseConnection? connection = await context.DatabaseConnections.FindAsync(updatedConnection.Id);
+            DatabaseConnection? connection = await _dbContext.DatabaseConnections.FindAsync(updatedConnection.Id, ct);
             if (connection is null)
             {
                 _logger.LogWarning("A database connection put request was received with an id not matching any record {Id}", updatedConnection.Id);
                 return NotFound(new { Message = $"No connection to edit was found with the specified id {updatedConnection.Id}" });
 
             }
-            if ((await context.DatabaseConnections.AsNoTracking().AnyAsync(conn => conn.DatabaseEngine == updatedConnection.DatabaseEngine && conn.DatabaseName == updatedConnection.DatabaseName && updatedConnection.Username == conn.Username && conn.Id != updatedConnection.Id)))
+            if ((await _dbContext.DatabaseConnections.AsNoTracking().AnyAsync(conn => conn.DatabaseEngine == updatedConnection.DatabaseEngine && conn.DatabaseName == updatedConnection.DatabaseName && updatedConnection.Username == conn.Username && conn.Id != updatedConnection.Id, ct)))
             {
                 return Conflict(new { Message = "This database connection already exists" });
             }
@@ -326,7 +326,7 @@ namespace DBGuardAPI.Controllers
 
             }
 
-            await context.SaveChangesAsync();
+            await _dbContext.SaveChangesAsync(ct);
             _logger.LogInformation("A database connection was edited {ConnectionId}", updatedConnection.Id);
             return CreatedAtAction(nameof(GetDatabaseConnectionDetail), new { updatedConnection.Id});
         }
@@ -342,21 +342,20 @@ namespace DBGuardAPI.Controllers
         [ProducesResponseType(StatusCodes.Status409Conflict)]
         [HttpDelete(nameof(DeleteDatabaseConnection))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult> DeleteDatabaseConnection([FromQuery] int connectionId)
+        public async Task<ActionResult> DeleteDatabaseConnection([FromQuery] int connectionId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            DatabaseConnection? connectionToDel = await context.DatabaseConnections.FindAsync(connectionId);
+            DatabaseConnection? connectionToDel = await _dbContext.DatabaseConnections.FindAsync(connectionId, ct);
             if(connectionToDel is null)
             {
                 _logger.LogWarning("A database connection deletion was requested for a non-existing database connection {ConnectionId}", connectionId);
                 return NotFound();
             }
-            if(await(context.Guards.AsNoTracking().AnyAsync(g => g.DatabaseConnectionId == connectionId)))
+            if(await(_dbContext.Guards.AsNoTracking().AnyAsync(g => g.DatabaseConnectionId == connectionId, ct)))
             {
                 return Conflict(new { Message = "There are guards using this database connection. Please update the guards before deleting." });
             }
-            context.DatabaseConnections.Remove(connectionToDel);
-            await context.SaveChangesAsync();
+            _dbContext.DatabaseConnections.Remove(connectionToDel);
+            await _dbContext.SaveChangesAsync(ct);
             _logger.LogInformation("A database connection was deleted {ConnectionId}", connectionId);
             return NoContent();
         }

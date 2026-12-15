@@ -18,24 +18,23 @@ namespace DBGuardAPI.Controllers
     [Route("api/[controller]")]
     public class NotificationTransactionsController: ControllerBase
     {
-        private readonly IDbContextFactory<ApplicationDbContext> _dbContextFactory;
+        private readonly ApplicationDbContext _dbContext;
         private readonly ILogger<NotificationTransactionsController> _logger;
         private readonly EntityViewGetter _entityViewGetter;
-        public NotificationTransactionsController(IDbContextFactory<ApplicationDbContext> dbContextFactory, ILogger<NotificationTransactionsController> logger, EntityViewGetter entityViewGetter)
+        public NotificationTransactionsController(ApplicationDbContext dbContext, ILogger<NotificationTransactionsController> logger, EntityViewGetter entityViewGetter)
         {
-            _dbContextFactory = dbContextFactory;
+            _dbContext = dbContext;
             _logger = logger;
             _entityViewGetter = entityViewGetter;
         }
         [HttpGet(nameof(GetNotificationTransactions))]
-        public async Task<ActionResult<PagedResponseDTO<NotificationTransactionDTO>>> GetNotificationTransactions([FromQuery] SieveModel sieveParams)
+        public async Task<ActionResult<PagedResponseDTO<NotificationTransactionDTO>>> GetNotificationTransactions([FromQuery] SieveModel sieveParams, CancellationToken ct)
         {
             if (sieveParams.PageSize == null || sieveParams.Page == null)
             {
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            IQueryable<NotificationTransactionDTO> query = context.NotificationTransactions
+            IQueryable<NotificationTransactionDTO> query = _dbContext.NotificationTransactions
                 .AsNoTracking()
                 .Select(trans => new NotificationTransactionDTO
                 {
@@ -49,14 +48,13 @@ namespace DBGuardAPI.Controllers
                     ErrorMessage = trans.ErrorMessage
                 })
                 .AsQueryable();
-            return await _entityViewGetter.GetPagedResponseAsync<NotificationTransactionDTO>(sieveParams, query);
+            return await _entityViewGetter.GetPagedResponseAsync<NotificationTransactionDTO>(sieveParams, query, ct);
         }
 
         [HttpGet(nameof(GetNotificationTransactionDetail))]
-        public async Task<ActionResult<NotificationTransactionDTO>> GetNotificationTransactionDetail([FromQuery] int transactionId)
+        public async Task<ActionResult<NotificationTransactionDTO>> GetNotificationTransactionDetail([FromQuery] int transactionId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            NotificationTransaction? notificationTransaction = await context.NotificationTransactions.FindAsync(transactionId);
+            NotificationTransaction? notificationTransaction = await _dbContext.NotificationTransactions.FindAsync(transactionId, ct);
             if(notificationTransaction is null)
             {
                 _logger.LogWarning("A notification transaction was requested with a non-existing id {TransactionId}", transactionId);

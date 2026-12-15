@@ -52,6 +52,13 @@ namespace DBGuardAPI.Helpers
         private static readonly string DefaultHostValue = "localhost";
         private static readonly string DefaultPortValue = "5000";
 
+        // Background workers config
+        private static readonly string DefaultWorkerCount = "5";
+
+
+        // Guard database connection options
+        private static readonly string GuardQueryTimeoutSeconds = "30";
+
         public static void SeedDefaultConfiguration(WebApplicationBuilder builder, Serilog.ILogger logger)
         {
             SeedAppDataPath(builder, logger);
@@ -64,6 +71,7 @@ namespace DBGuardAPI.Helpers
             SeedJwtKey(builder, logger);
             SeedDefaultUserCredentials(builder, logger);
         }
+
         private static void SeedAppDataPath(WebApplicationBuilder builder, Serilog.ILogger logger)
         {
             string? appDataPath = builder.Configuration[AppDataPathKey];

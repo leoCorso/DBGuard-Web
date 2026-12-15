@@ -12,13 +12,13 @@ namespace DBGuardAPI.Services
         {
             _sieveProcessor = sieveProcessor;
         }
-        public async Task<PagedResponseDTO<T>> GetPagedResponseAsync<T>(SieveModel sieveParams, IQueryable<T> query)
+        public async Task<PagedResponseDTO<T>> GetPagedResponseAsync<T>(SieveModel sieveParams, IQueryable<T> query, CancellationToken ct)
         {
             IQueryable<T> queryWithFilterAndSort = _sieveProcessor.Apply(sieveParams, query, applyFiltering: true, applySorting: true, applyPagination: false);
             int totalItems = await queryWithFilterAndSort.CountAsync();
             int totalPages = (int)Math.Ceiling((double)totalItems / sieveParams.PageSize!.Value);
             IQueryable<T> paginatedItems = _sieveProcessor.Apply(sieveParams, queryWithFilterAndSort, applyFiltering: false, applyPagination: true, applySorting: false);
-            List<T> dataItems = await paginatedItems.ToListAsync();
+            List<T> dataItems = await paginatedItems.ToListAsync(ct);
             return new PagedResponseDTO<T>
             {
                 DataItems = dataItems,

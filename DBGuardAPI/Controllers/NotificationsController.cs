@@ -18,14 +18,14 @@ namespace DBGuardAPI.Controllers
     [Authorize]
     public class NotificationsController: ControllerBase
     {
-        private readonly IDbContextFactory<ApplicationDbContext> _dbContextFactory;
+        private readonly ApplicationDbContext _dbContext;
         private readonly ILogger<NotificationsController> _logger;
         private readonly EntityViewGetter _entityViewGetter;
         private readonly INotificationService _notificationService;
         private readonly UserManager<User> _userManager;
-        public NotificationsController(IDbContextFactory<ApplicationDbContext> dbContextFactory, ILogger<NotificationsController> logger, EntityViewGetter entityViewGetter, INotificationService notificationService, UserManager<User> userManager)
+        public NotificationsController(ApplicationDbContext dbContext, ILogger<NotificationsController> logger, EntityViewGetter entityViewGetter, INotificationService notificationService, UserManager<User> userManager)
         {
-            _dbContextFactory = dbContextFactory;
+            _dbContext = dbContext;
             _logger = logger;
             _entityViewGetter = entityViewGetter;
             _notificationService = notificationService;
@@ -33,14 +33,13 @@ namespace DBGuardAPI.Controllers
         }
 
         [HttpGet(nameof(GetGuardNotifications))]
-        public async Task<ActionResult<PagedResponseDTO<GuardNotificationDTO>>> GetGuardNotifications([FromQuery] SieveModel sieveParams)
+        public async Task<ActionResult<PagedResponseDTO<GuardNotificationDTO>>> GetGuardNotifications([FromQuery] SieveModel sieveParams, CancellationToken ct)
         {
             if(sieveParams.Page is null || sieveParams.PageSize is null)
             {
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            IQueryable<GuardNotificationDTO> query = context.GuardNotifications.AsNoTracking()
+            IQueryable<GuardNotificationDTO> query = _dbContext.GuardNotifications.AsNoTracking()
                 .Include(n => n.CreatedByUser)
             .Select(notification => new GuardNotificationDTO
             {
@@ -53,17 +52,16 @@ namespace DBGuardAPI.Controllers
                 CreatedByUserId = notification.CreatedByUserId != null ? notification.CreatedByUserId : null,
                 CreatedByUsername = notification.CreatedByUser != null ? notification.CreatedByUser.UserName : null
             }).AsQueryable();
-            PagedResponseDTO<GuardNotificationDTO> response = await _entityViewGetter.GetPagedResponseAsync<GuardNotificationDTO>(sieveParams, query);
+            PagedResponseDTO<GuardNotificationDTO> response = await _entityViewGetter.GetPagedResponseAsync<GuardNotificationDTO>(sieveParams, query, ct);
             return response;
         }
         [HttpGet(nameof(GetNotificationConfigDetail))]
-        public async Task<ActionResult<NotificationDetailDTO>> GetNotificationConfigDetail([FromQuery] int notificationId)
+        public async Task<ActionResult<NotificationDetailDTO>> GetNotificationConfigDetail([FromQuery] int notificationId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            GuardNotification? notification = await context.GuardNotifications.AsNoTracking()
+            GuardNotification? notification = await _dbContext.GuardNotifications.AsNoTracking()
                 .Where(notification => notification.Id == notificationId)
                 .Include(n => n.CreatedByUser)
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(ct);
             if(notification is null)
             {
                 _logger.LogWarning("A guard notification detail was requested on an invalid id {NotificationId}", notificationId);
@@ -72,15 +70,14 @@ namespace DBGuardAPI.Controllers
             return GuardNotificationHelper.MapToDetailDTO(notification);
         }
         [HttpPost(nameof(TestGuardNotification))]
-        public async Task<ActionResult> TestGuardNotification([FromQuery] int notificationId)
+        public async Task<ActionResult> TestGuardNotification([FromQuery] int notificationId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            GuardNotification? notification = await context.GuardNotifications
+            GuardNotification? notification = await _dbContext.GuardNotifications
                 .Where(notification => notification.Id == notificationId)
                 .Include(notification => notification.NotificationProvider)
                 .Include(notification => notification.Guard)
                 .ThenInclude(guard => guard!.DatabaseConnection)
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(ct);
             if(notification is null)
             {
                 _logger.LogError("A notification test was attempted on a non-existing notification {NotificationId}", notificationId);
@@ -88,7 +85,7 @@ namespace DBGuardAPI.Controllers
             }
             try
             {
-                await _notificationService.TestNotificationAsync(notification);
+                await _notificationService.TestNotificationAsync(notification, ct);
                 return Ok();
             }
             catch (Exception ex)
@@ -98,18 +95,17 @@ namespace DBGuardAPI.Controllers
         }
         [HttpDelete(nameof(DeleteGuardNotification))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult> DeleteGuardNotification([FromQuery] int notificationId)
+        public async Task<ActionResult> DeleteGuardNotification([FromQuery] int notificationId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            GuardNotification? notificationToDelete = await context.GuardNotifications.FindAsync(notificationId);
+            GuardNotification? notificationToDelete = await _dbContext.GuardNotifications.FindAsync(notificationId, ct);
             if(notificationToDelete is null)
             {
                 _logger.LogError("A guard notification deletion was attempted on a non-existing notification {NotificationId}", notificationId);
                 return NotFound();
             }
             User user = (await _userManager.GetUserAsync(User))!;
-            context.GuardNotifications.Remove(notificationToDelete);
-            await context.SaveChangesAsync();
+            _dbContext.GuardNotifications.Remove(notificationToDelete);
+            await _dbContext.SaveChangesAsync(ct);
             _logger.LogInformation("A guard notification was deleted {NotificationId} {UserId}", notificationId, user.Id);
             return NoContent();
         }

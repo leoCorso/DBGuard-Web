@@ -25,30 +25,29 @@ namespace DBGuardAPI.Controllers
         private readonly UserManager<User> _userManager;
         private readonly SignInManager<User> _signInManager;
         private readonly JwtService _jwtService;
-        private readonly IDbContextFactory<ApplicationDbContext> _dbContextFactory;
+        private readonly ApplicationDbContext _dbContext;
         private readonly EntityViewGetter _entityViewGetter;
         private readonly ILogger<UserController> _logger;
         private readonly RefreshTokenService _refreshTokenService;
-        public UserController(UserManager<User> userManager, SignInManager<User> signInManager, JwtService jwtService, EntityViewGetter entityViewGetter, IDbContextFactory<ApplicationDbContext> dbContextFactory, ILogger<UserController> logger, RefreshTokenService refreshTokenService) 
+        public UserController(UserManager<User> userManager, SignInManager<User> signInManager, JwtService jwtService, EntityViewGetter entityViewGetter, ApplicationDbContext dbContext, ILogger<UserController> logger, RefreshTokenService refreshTokenService) 
         {
             _userManager = userManager;   
             _signInManager = signInManager;
             _jwtService = jwtService;
             _entityViewGetter = entityViewGetter;
-            _dbContextFactory = dbContextFactory;
+            _dbContext = dbContext;
             _logger = logger;
             _refreshTokenService = refreshTokenService;
         }
         [HttpGet(nameof(GetUsers))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult<PagedResponseDTO<UserDTO>>> GetUsers([FromQuery] SieveModel sieveModel)
+        public async Task<ActionResult<PagedResponseDTO<UserDTO>>> GetUsers([FromQuery] SieveModel sieveModel, CancellationToken ct)
         {
             if(sieveModel.Page is null || sieveModel.PageSize is null)
             {
                 return BadRequest();
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            IQueryable<UserDTO> query = context.Users.AsNoTracking()
+            IQueryable<UserDTO> query = _dbContext.Users.AsNoTracking()
                 .Include(user => user.CreatedByUser)
                 .Select(user => new UserDTO
                 {
@@ -60,35 +59,33 @@ namespace DBGuardAPI.Controllers
                     CreatedByUsername = user.CreatedByUser != null ? user.CreatedByUser.UserName : null,
                     IsActive = user.IsActive
                 }).AsQueryable();
-            return await _entityViewGetter.GetPagedResponseAsync<UserDTO>(sieveModel, query);
+            return await _entityViewGetter.GetPagedResponseAsync<UserDTO>(sieveModel, query, ct);
                 
         }
         [HttpGet(nameof(GetUserDetails))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult<UserDetailDTO>> GetUserDetails([FromQuery] string userId)
+        public async Task<ActionResult<UserDetailDTO>> GetUserDetails([FromQuery] string userId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            User? user = await context.Users
+            User? user = await _dbContext.Users
                 .Where(u => u.Id == userId)
                 .Include(u => u.CreatedByUser)
-
-                .FirstOrDefaultAsync();
+                .FirstOrDefaultAsync(ct);
             if(user is null)
             {
                 _logger.LogWarning("A user details get request was made for an invalid user id {UserId}", userId);
                 return NotFound();
             }
-            List<string> userRolesIds = await context.UserRoles
+            List<string> userRolesIds = await _dbContext.UserRoles
                 .Where(ur => ur.UserId == userId)
                 .Select(ur => ur.RoleId)
-                .ToListAsync();
+                .ToListAsync(ct);
             List<string> userRoleNames = [];
             if (userRolesIds.Any())
             {
-                userRoleNames = await context.Roles
+                userRoleNames = await _dbContext.Roles
                     .Where(role => userRolesIds.Contains(role.Id))
                     .Select(role => role.Name!)
-                    .ToListAsync();
+                    .ToListAsync(ct);
             }
             return new UserDetailDTO
             {
@@ -105,10 +102,9 @@ namespace DBGuardAPI.Controllers
 
         [HttpGet(nameof(GetCreateUserRefData))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult<CreateUserReferenceData>> GetCreateUserRefData()
+        public async Task<ActionResult<CreateUserReferenceData>> GetCreateUserRefData(CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            List<string> roles = await context.Roles.Select(role => role.Name!).ToListAsync();
+            List<string> roles = await _dbContext.Roles.Select(role => role.Name!).ToListAsync(ct);
             return new CreateUserReferenceData
             {
                 Roles = roles
@@ -116,10 +112,9 @@ namespace DBGuardAPI.Controllers
         }
         [Authorize(Roles = RoleNames.Admin)]
         [HttpGet(nameof(GetUserToEdit))]
-        public async Task<ActionResult<CreateUserDTO>> GetUserToEdit([FromQuery] string userId)
+        public async Task<ActionResult<CreateUserDTO>> GetUserToEdit([FromQuery] string userId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            User? userToEdit = await context.Users.FindAsync(userId);
+            User? userToEdit = await _dbContext.Users.FindAsync(userId, ct);
             if(userToEdit is null)
             {
                 _logger.LogError("A get user to edit request was made for a non-existing userId {UserId}", userId);
@@ -196,8 +191,8 @@ namespace DBGuardAPI.Controllers
             Response.Cookies.Append("refreshToken", refreshToken.Token, new CookieOptions
             {
                 HttpOnly = true,
-                //Secure = true,
-                //SameSite = SameSiteMode.None,
+                Secure = true,
+                SameSite = SameSiteMode.None,
                 Expires = refreshToken.Expires
             });
 
@@ -303,9 +298,8 @@ namespace DBGuardAPI.Controllers
         }
         [HttpPost(nameof(PostUser))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult<UserDTO>> PostUser(CreateUserDTO newUser)
+        public async Task<ActionResult<UserDTO>> PostUser(CreateUserDTO newUser, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
             string cleanUsername = newUser.Username.Trim();
             string normalizedNewUsername = _userManager.NormalizeName(cleanUsername);
 
@@ -317,7 +311,7 @@ namespace DBGuardAPI.Controllers
             {
                 return BadRequest();
             }
-            bool usernameTaken = await context.Users.AnyAsync(user => user.NormalizedUserName == normalizedNewUsername);
+            bool usernameTaken = await _dbContext.Users.AnyAsync(user => user.NormalizedUserName == normalizedNewUsername, ct);
             if (usernameTaken)
             {
                 return Conflict(new { Message = "Another user already has this username" });
@@ -353,25 +347,24 @@ namespace DBGuardAPI.Controllers
             };
         }
         [HttpPost(nameof(AnalyticsConsentUpdated))]
-        public async Task<ActionResult> AnalyticsConsentUpdated([FromQuery] bool granted)
+        public async Task<ActionResult> AnalyticsConsentUpdated([FromQuery] bool granted, CancellationToken ct)
         {
             User user = (await _userManager.GetUserAsync(User))!;
             string? userAgent = HttpContext.Request.Headers.UserAgent;
             IPAddress? ipAddress = HttpContext.Connection.RemoteIpAddress;
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            await context.AnalyticsConsents.AddAsync(new()
+            await _dbContext.AnalyticsConsents.AddAsync(new()
             {
                 IPAddress = ipAddress,
                 UserAgent = userAgent,
                 UserId = user.Id,
                 IsGranted = granted
             });
-            await context.SaveChangesAsync();
+            await _dbContext.SaveChangesAsync(ct);
             return Ok();
         }
         [HttpPut(nameof(PutUser))]
         [Authorize(Roles = RoleNames.Admin)]
-        public async Task<ActionResult<UserDTO>> PutUser(CreateUserDTO editedUser)
+        public async Task<ActionResult<UserDTO>> PutUser(CreateUserDTO editedUser, CancellationToken ct)
         {
             if(editedUser.Id is null)
             {
@@ -391,7 +384,6 @@ namespace DBGuardAPI.Controllers
             string cleanUsername = editedUser.Username.Trim();
             string normalizedUsername = _userManager.NormalizeName(cleanUsername);
 
-            using var context = await _dbContextFactory.CreateDbContextAsync();
             if(userToEdit.NormalizedUserName != normalizedUsername)
             {
                 if (normalizedUsername == "ADMIN")
@@ -399,7 +391,7 @@ namespace DBGuardAPI.Controllers
                     return Conflict(new { Message = "The username \"admin\" is reserved" });
                 }
                 // Update username
-                bool usernameTaken = await context.Users.AsNoTracking().AnyAsync(user => user.Id != userToEdit.Id && user.NormalizedUserName == normalizedUsername);
+                bool usernameTaken = await _dbContext.Users.AsNoTracking().AnyAsync(user => user.Id != userToEdit.Id && user.NormalizedUserName == normalizedUsername, ct);
                 if (usernameTaken){
                     return Conflict(new { Message = "This username is already in use" });
                 }
@@ -436,7 +428,7 @@ namespace DBGuardAPI.Controllers
                 await _userManager.AddPasswordAsync(userToEdit, editedUser.Password);
                 _logger.LogInformation("A user password was updated {UserId}", userToEdit.Id);
             }
-            User userDTO = await context.Users.Where(user => user.Id == userToEdit.Id).Include(user => user.CreatedByUser).AsNoTracking().FirstAsync();
+            User userDTO = await _dbContext.Users.Where(user => user.Id == userToEdit.Id).Include(user => user.CreatedByUser).AsNoTracking().FirstAsync(ct);
 
             return Ok(new UserDTO
             {
@@ -449,7 +441,7 @@ namespace DBGuardAPI.Controllers
             });
         }
         [HttpPut(nameof(PutUsername))]
-        public async Task<ActionResult<EditUsernameDTO>> PutUsername(EditUsernameDTO usernameEdit)
+        public async Task<ActionResult<EditUsernameDTO>> PutUsername(EditUsernameDTO usernameEdit, CancellationToken ct)
         {
             User? user = await _userManager.GetUserAsync(User);
             if(user is null)
@@ -463,7 +455,6 @@ namespace DBGuardAPI.Controllers
             {
                 return Conflict(new { Message = "The username \"admin\" is reserved" });
             }
-            using var context = await _dbContextFactory.CreateDbContextAsync();
             if (string.IsNullOrWhiteSpace(cleanUsername))
             {
                 return Conflict(new { Message = "Username cannot be null or whitespace" });
@@ -472,7 +463,7 @@ namespace DBGuardAPI.Controllers
             {
                 return Conflict(new { Message = "Updated username is the same as current username" });
             }
-            bool usernameTaken = await context.Users.AsNoTracking().AnyAsync(user => user.NormalizedUserName == normalizedUsername);
+            bool usernameTaken = await _dbContext.Users.AsNoTracking().AnyAsync(user => user.NormalizedUserName == normalizedUsername, ct);
             if (usernameTaken)
             {
                 return Conflict(new { Message = "Username is already in use" });
@@ -513,10 +504,9 @@ namespace DBGuardAPI.Controllers
         }
         [Authorize(Roles = RoleNames.Admin)]
         [HttpDelete(nameof(DeleteUser))]
-        public async Task<ActionResult> DeleteUser([FromQuery] string userId)
+        public async Task<ActionResult> DeleteUser([FromQuery] string userId, CancellationToken ct)
         {
-            using var context = await _dbContextFactory.CreateDbContextAsync();
-            User? userToDel = await context.Users.FindAsync(userId);
+            User? userToDel = await _dbContext.Users.FindAsync(userId, ct);
             if(userToDel is null)
             {
                 _logger.LogError("A user deletion was attempted on a non-existing userId {UserId}", userId);
@@ -525,8 +515,8 @@ namespace DBGuardAPI.Controllers
             // Ensure if user to delete is admin there is at least another admin user in db
             if(await _userManager.IsInRoleAsync(userToDel, "Admin"))
             {
-                string adminId = await context.Roles.Where(role => role.Name == "Admin").Select(role => role.Id).FirstAsync();
-                int adminCount = await context.UserRoles.Where(ur => ur.RoleId == adminId).CountAsync();
+                string adminId = await _dbContext.Roles.Where(role => role.Name == "Admin").Select(role => role.Id).FirstAsync(ct);
+                int adminCount = await _dbContext.UserRoles.Where(ur => ur.RoleId == adminId).CountAsync(ct);
                 if(adminCount == 1)
                 {
                     return Conflict(new { Message = "This is the only admin account. It cannot be deleted as you will lose access to the application. Create another admin before deleting this one." });
